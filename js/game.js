@@ -99,14 +99,16 @@ var Game = (function () {
     var copies = 1 + C.gacha.copyStats * (m.copies - 1);
     var w = m.weapon ? C.weapons[m.weapon] : {}, fit = m.weapon ? weaponFit(id, m.weapon) : 0;
     function gear(stat) { return 1 + (w[stat] || 0) * fit; }
+    function extra(stat, buff) { return (w[stat] || 0) * fit + bonus(buff); }
+    var p = c.skill.p * (1 + C.gacha.copySkill * (m.copies - 1)) * gear('skill') * (1 + bonus('skill'));
     return {
       hp: c.hp * copies * gear('hp') * (1 + C.upgrades.hp.step * S.run.upgrades.hp) * Math.max(0.2, 1 + bonus('hp')),
       atk: c.atk * copies * gear('atk') * (1 + C.upgrades.atk.step * S.run.upgrades.atk) * Math.max(0.2, 1 + bonus('atk')),
-      iv: c.iv / gear('speed'),
-      crit: C.battle.crit + (w.crit || 0) * fit,
-      haste: 1 + bonus('haste'), reflect: bonus('reflect'),
-      skill: { name: c.skill.name, type: c.skill.type, cd: c.skill.cd,
-               p: c.skill.p * (1 + C.gacha.copySkill * (m.copies - 1)) * gear('skill') }
+      iv: c.iv / gear('speed') / Math.max(0.2, 1 + bonus('speed')),
+      crit: C.battle.crit + extra('crit', 'crit'),
+      haste: Math.max(0.2, 1 + bonus('haste')), reflect: extra('thorns', 'reflect'),
+      leech: extra('leech', 'leech'), guard: extra('guard', 'guard'),
+      skill: { name: c.skill.name, type: c.skill.type, cd: c.skill.cd, p: Math.min(p, C.skillMax[c.skill.type] || Infinity) }
     };
   }
   function addCharacter(id) {
@@ -143,7 +145,8 @@ var Game = (function () {
   // A rough strength score: health x damage, plus how good the skill is.
   function power(id) {
     var s = stats(id), k = s.skill;
-    return s.hp * s.atk / s.iv * (1 + s.crit * (C.battle.critMult - 1)) * (1 + 0.5 * k.p / C.skillTypical[k.type] * 6 / k.cd);
+    return s.hp * s.atk / s.iv * (1 + s.crit * (C.battle.critMult - 1)) * (1 + 0.5 * k.p / C.skillTypical[k.type] * 6 / k.cd) *
+      (1 + s.leech * 1.5) * (1 + s.guard * 0.8) * (1 + s.reflect * 0.5);
   }
   function readiness(id) { return power(id) * S.run.roster[id].hp; }      // strength with today's health
   // Picks the strongest defenders who can fight, then hands out weapons, best defender first.
@@ -228,7 +231,8 @@ var Game = (function () {
     if (old) old.days += b.days;              // the same effect lasts longer, it never stacks
     else S.run.buffs.push({ name: b.name, stat: b.stat, amt: b.amt, days: b.days });
   }
-  function useItem(id) {
+  // gifts: a list that receives anything the item gives, so the screen can show it.
+  function useItem(id, gifts) {
     var it = C.items[id], run = S.run;
     if (!run.items[id]) return 'You have none left.';
     if (it.revive && run.revive) return 'A feather is already prepared.';
@@ -236,6 +240,20 @@ var Game = (function () {
       if (!Object.keys(run.roster).some(function (k) { return run.roster[k].hp < 1; })) return 'Everyone is already at full health.';
       eachMember(function (m) { m.hp = Math.min(1, m.hp + it.heal); });
     }
+    if (it.healOne) {
+      var worst = Object.keys(run.roster).sort(function (a, b) { return run.roster[a].hp - run.roster[b].hp; })[0];
+      if (run.roster[worst].hp >= 1) return 'Everyone is already at full health.';
+      run.roster[worst].hp = Math.min(1, run.roster[worst].hp + it.healOne);
+    }
+    if (it.recall) {
+      if (!Object.keys(run.roster).some(function (k) { return run.roster[k].out; })) return 'Nobody is away right now.';
+      eachMember(function (m) { m.out = 0; });
+    }
+    if (it.cleanse) {
+      if (!run.buffs.some(function (b) { return b.amt < 0; })) return 'There are no bad effects to wash off.';
+      run.buffs = run.buffs.filter(function (b) { return b.amt > 0; });
+    }
+    if (it.pull) { var got = pullCharacter(); if (gifts) gifts.push(got); }
     if (it.revive) run.revive = true;
     if (it.buff) addBuff(it.buff);
     run.items[id]--;
@@ -290,7 +308,11 @@ var Game = (function () {
   }
 
   // ---------- Goals ----------
-  function goalProgress(g) { return g.stat === 'found' ? Object.keys(S.meta.album).length : S.meta[g.stat]; }
+  function goalProgress(g) {
+    if (g.stat === 'found') return Object.keys(S.meta.album).length;
+    if (g.stat === 'met') return Object.keys(S.meta.met).filter(function (id) { return C.enemies[id]; }).length;
+    return S.meta[g.stat];
+  }
   function goalReady(g) { return !S.meta.goals[g.id] && goalProgress(g) >= g.n; }
   function claimGoal(id) {
     var g = C.goals.filter(function (x) { return x.id === id; })[0];
@@ -334,6 +356,12 @@ var Game = (function () {
       case 'weapon':   id = randomWeapon(); return { text: 'got', got: { kind: 'weapon', id: id, r: C.weapons[id].r } };
       case 'item':     return { text: 'got', got: { kind: 'item', id: randomItem(), r: 0 } };
       case 'artifact': return { text: 'got', got: { kind: 'artifact', id: randomArtifact(), r: 3 } };
+      case 'random':   return apply(pick(e.of));
+      case 'loseItem':
+        var have = Object.keys(run.items).filter(function (k) { return run.items[k] > 0; });
+        if (!have.length) return { text: 'empty' };
+        id = pick(have); run.items[id]--;
+        return { text: 'eaten', id: id };
       case 'disable':
         if (usable().length < 2) return { text: 'stayed' };
         id = pick(usable()); run.roster[id].out = e.days;
@@ -358,16 +386,16 @@ var Game = (function () {
     return run.today;
   }
   function makeStock() {
-    var stock = [], ids = Object.keys(C.items);
+    var stock = [], ids = Object.keys(C.items), off = 1 - bonus('discount');
     for (var i = 0; i < C.shop.items; i++) {
       var id = ids.splice(Math.floor(luck() * ids.length), 1)[0];
-      stock.push({ kind: 'item', id: id, cost: price(C.items[id].priceX) });
+      stock.push({ kind: 'item', id: id, cost: price(C.items[id].priceX * off) });
     }
     var r = weighted(C.gearGacha.weaponRates);
     var w = pick(Object.keys(C.weapons).filter(function (k) { return C.weapons[k].r === r; }));
-    stock.push({ kind: 'weapon', id: w, cost: price(C.shop.weaponX[r]) });
+    stock.push({ kind: 'weapon', id: w, cost: price(C.shop.weaponX[r] * off) });
     var a = pick(Object.keys(C.artifacts).filter(function (k) { return k !== S.run.artifact; }));
-    stock.push({ kind: 'artifact', id: a, cost: price(C.shop.artifactX) });
+    stock.push({ kind: 'artifact', id: a, cost: price(C.shop.artifactX * off) });
     return stock;
   }
   function buyStock(i) {
@@ -433,12 +461,13 @@ var Game = (function () {
   function makeUnit(key, side, id, name, s, hpFrac) {
     return { key: key, side: side, id: id, name: name, maxHp: s.hp, hp: s.hp * hpFrac, atk: s.atk, iv: s.iv,
       skill: s.skill, crit: s.crit === undefined ? C.battle.crit : s.crit, reflect: s.reflect || 0,
-      haste: s.haste || 1, shield: 0, stun: 0, taunt: 0, weak: 0, weakT: 0, rally: 0, rallyT: 0 };
+      haste: s.haste || 1, leech: s.leech || 0, shield: s.hp * (s.guard || 0),
+      spikes: 0, spikesT: 0, mark: 0, markT: 0, poison: 0, poisonT: 0, poisonNext: 0, poisonBy: null, stun: 0, taunt: 0, weak: 0, weakT: 0, rally: 0, rallyT: 0 };
   }
   function enemyTeam(day, R) {
     var E = C.enemyScale, count = 0;
     C.enemyCount.forEach(function (row) { if (day >= row[0]) count = row[1]; });
-    var hp = E.hp * Math.pow(E.hpGrowth, day - 1), atk = E.atk * Math.pow(E.atkGrowth, day - 1);
+    var hp = E.hp * Math.pow(E.hpGrowth, day - 1) * Math.max(0.2, 1 - bonus('foeHp')), atk = E.atk * Math.pow(E.atkGrowth, day - 1);
     var kinds = Object.keys(C.enemies).filter(function (k) { return day >= C.enemies[k].from; });
     var fronts = kinds.filter(function (k) { return C.enemies[k].front; }), used = {}, out = [], i;
     function any(list) { return list[Math.floor(R() * list.length)]; }
@@ -463,7 +492,7 @@ var Game = (function () {
   }
   // The tower shoots during the fight. It can only be attacked once every defender has fallen.
   function towerStats() {
-    var up = S.run.upgrades, k = 1 + C.upgrades.tower.step * up.tower;      // team upgrades help the tower too
+    var up = S.run.upgrades, k = (1 + C.upgrades.tower.step * up.tower) * (1 + bonus('tower'));      // team upgrades help the tower too
     return { hp: C.tower.hp * k * (1 + C.upgrades.hp.step * up.hp), atk: C.tower.atk * k * (1 + C.upgrades.atk.step * up.atk), iv: C.tower.iv, skill: null, crit: 0 };
   }
   function allyTeam() {
@@ -499,7 +528,8 @@ var Game = (function () {
       if (t > B.enrageAfter) p *= 1 + B.enrageStep * (t - B.enrageAfter);
       return p;
     }
-    function hurt(src, dst, amount, plain) {
+    // plain: no luck and nothing given back. pierce: ignores shields.
+    function hurt(src, dst, amount, plain, pierce) {
       if (!dst || dst.hp <= 0) return 0;
       var crit = false;
       if (!plain) {
@@ -507,7 +537,8 @@ var Game = (function () {
         crit = R() < src.crit;
         if (crit) amount *= B.critMult;
       }
-      var soaked = Math.min(dst.shield, amount);
+      if (dst.markT > t) amount *= 1 + dst.mark;
+      var soaked = pierce ? 0 : Math.min(dst.shield, amount);
       dst.shield -= soaked;
       dst.hp -= amount - soaked;
       say('hit', { src: src.key, n: amount, crit: crit, u: state(dst) });
@@ -519,7 +550,12 @@ var Game = (function () {
         }
         else { dst.hp = 0; say('ko', { u: state(dst) }); }
       }
-      if (!plain && dst.reflect && src.hp > 0) hurt(dst, src, amount * dst.reflect, true);
+      if (!plain && src.leech && src.hp > 0 && src.hp < src.maxHp) {
+        src.hp = Math.min(src.maxHp, src.hp + amount * src.leech);
+        say('leech', { u: state(src) });
+      }
+      var back = dst.reflect + (dst.spikesT > t ? dst.spikes : 0);
+      if (!plain && back && src.hp > 0 && src !== tower) hurt(dst, src, amount * back, true);      // the tower shoots from afar
       return amount;
     }
     function heal(u, amount) {
@@ -533,7 +569,39 @@ var Game = (function () {
     }
     function stun(u, secs) { if (u.hp > 0) { u.stun = Math.max(u.stun, t + secs); say('stun', { u: state(u) }); } }
 
+    function weakest(list) { return list.sort(function (a, b) { return a.hp / a.maxHp - b.hp / b.maxHp; })[0]; }
+    function poison(u, f, p) {
+      var fresh = f.poisonT <= t;
+      f.poison = Math.max(fresh ? 0 : f.poison, power(u) * p);      // poison never adds up, the strongest counts
+      if (fresh) f.poisonNext = t + 1;
+      f.poisonT = t + 5.01; f.poisonBy = u;
+      say('poison', { u: state(f) });
+    }
+
     var SKILLS = {
+      poison: function (u, p) {      // picks someone who is not poisoned yet, if possible
+        var list = alive(1 - u.side), clean = list.filter(function (f) { return f.poisonT <= t; });
+        poison(u, (clean.length ? clean : list)[0], p);
+      },
+      ink:    function (u, p) { alive(1 - u.side).forEach(function (f) { poison(u, f, p); }); },
+      spikes: function (u, p) { u.spikes = p; u.spikesT = u.taunt = t + 4; say('spikes', { u: state(u) }); },
+      mark:   function (u, p) { var f = front(u); f.mark = p; f.markT = t + 5; say('mark', { u: state(f) }); },
+      mend:   function (u, p) { alive(u.side).forEach(function (f) { heal(f, power(u) * p); }); },
+      hush:   function (u, p) {
+        var f = alive(1 - u.side).sort(function (a, b) { return a.skillT - b.skillT; })[0];
+        hurt(u, f, power(u) * p);
+        if (f.hp > 0 && f.skill) { f.skillT = f.skill.cd; say('hush', { u: state(f) }); }
+      },
+      execute: function (u, p) {
+        var f = weakest(alive(1 - u.side));
+        hurt(u, f, power(u) * p * (f.hp / f.maxHp < 0.4 ? 2 : 1));
+      },
+      pep:    function (u, p) {
+        alive(u.side).forEach(function (f) {
+          if (f === u || !f.skill) return;
+          f.skillT = Math.max(0, f.skillT - f.skill.cd * p); say('pep', { u: state(f) });
+        });
+      },
       guard:  function (u, p) { shield(u, u.maxHp * p); u.taunt = t + 3; },
       sneak:  function (u, p) {
         hurt(u, alive(1 - u.side).sort(function (a, b) { return a.hp / a.maxHp - b.hp / b.maxHp; })[0], power(u) * p);
@@ -566,11 +634,17 @@ var Game = (function () {
       }
     };
 
+    units.forEach(function (u) { if (u.shield) say('shield', { n: u.shield, u: state(u) }); });      // shields from gear
     var ticks = 0;
     while (t < B.maxSeconds && alive(0).length && alive(1).length) {
       t = (++ticks) * B.tick;
       for (var i = 0; i < units.length; i++) {
         var u = units[i];
+        if (u.hp > 0 && u.poisonBy && u.poisonNext <= t && u.poisonNext <= u.poisonT) {
+          u.poisonNext += 1;
+          hurt(u.poisonBy, u, u.poison, true, true);
+          if (!alive(u.side).length) break;
+        }
         if (u.hp <= 0 || u.stun > t) continue;
         if (!alive(1 - u.side).length) break;
         u.skillT -= B.tick * u.haste;

@@ -36,11 +36,12 @@ var UI = (function () {
     return { pic: em(t.icon), name: t.name, r: g.kind === 'artifact' ? 3 : 0, sub: t.text };
   }
   function em(x) { return '<span class="em">' + x + '</span>'; }
-  var STAT = { atk: 'damage', hp: 'health', speed: 'speed', crit: 'critical chance', skill: 'skill power', gold: 'gold' };
+  var STAT = { atk: 'damage', hp: 'health', speed: 'speed', crit: 'critical chance', skill: 'skill power', gold: 'gold', leech: 'life steal', guard: 'starting shield', thorns: 'damage given back',
+    haste: 'skill speed', reflect: 'damage given back', foeHp: 'challenger health' };
   function weaponText(w, fit) {
     return Object.keys(STAT).filter(function (k) { return w[k]; }).map(function (k) { return '+' + pct(w[k] * (fit || 1)) + '% ' + STAT[k]; }).join(', ');
   }
-  function buffText(b) { return (b.amt > 0 ? '+' : '') + pct(b.amt) + '% ' + STAT[b.stat] + ' for ' + b.days + (b.days === 1 ? ' battle' : ' battles'); }
+  function buffText(b) { var n = b.stat === 'foeHp' ? -b.amt : b.amt; return (n > 0 ? '+' : '') + pct(n) + '% ' + STAT[b.stat] + ' for ' + b.days + (b.days === 1 ? ' battle' : ' battles'); }
   function card(icon, title, text, side) {
     return '<div class="card">' + em(icon) + '<div class="grow">' + title + '<small>' + text + '</small></div>' + (side || '') + '</div>';
   }
@@ -259,6 +260,7 @@ var UI = (function () {
     while (battle.at < battle.events.length && battle.events[battle.at].t <= battle.clock) show(battle.events[battle.at++], late);
     if (battle.clock >= battle.seconds + 0.5) endBattle(); else requestAnimationFrame(frame);
   }
+  var ICONS = { stun: '❄️', weak: '⬇️', rally: '⬆️', shield: '🛡️', poison: '☠️', mark: '🎯', hush: '🤐', pep: '⏩', spikes: '🌵' };
   function show(e, quiet) {
     var el = $('u-' + (e.u ? e.u.key : e.src));
     if (!el) return;
@@ -275,10 +277,7 @@ var UI = (function () {
     if (e.k === 'hit') { if (e.n >= 0.5) float(el, f(Math.max(1, e.n)) + (e.crit ? '!' : ''), e.crit ? 'crit' : ''); flash(el); beep('hit'); }
     if (e.k === 'heal') float(el, '+' + f(e.n), 'heal');
     if (e.k === 'revive') float(el, 'Back up!', 'heal');
-    if (e.k === 'stun') float(el, '❄️', '');
-    if (e.k === 'weak') float(el, '⬇️', '');
-    if (e.k === 'rally') float(el, '⬆️', '');
-    if (e.k === 'shield') float(el, '🛡️', '');
+    if (ICONS[e.k]) float(el, ICONS[e.k], '');
     if (e.k === 'skill' && e.name) float(el, e.name, 'skill');
   }
   function flash(el) {
@@ -353,6 +352,8 @@ var UI = (function () {
       case 'healed': return 'Everyone is fully healed';
       case 'hurt': return 'Everyone loses ' + pct(r.n) + '% health';
       case 'buff': return r.buff.name + ': ' + buffText(r.buff);
+      case 'empty': return 'The storeroom was empty, so nothing was lost';
+      case 'eaten': return 'You lost 1 ' + C.items[r.id].name;
       case 'stayed': return 'Nobody could be spared, so everyone stayed';
       case 'away': return C.characters[r.id].name + ' is away for ' + r.n + ' battles';
       case 'got': var t = thing(r.got); return 'You got <span class="t' + t.r + '">' + t.name + '</span>';
@@ -543,8 +544,9 @@ var UI = (function () {
     },
     item: function (a) {
       if (battle) return toast('Wait until the battle is over.');
-      var problem = G.useItem(a);
+      var gifts = [], problem = G.useItem(a, gifts);
       toast(problem || C.items[a].name + ' used!'); if (!problem) beep('buy'); draw();
+      if (gifts.length) pullPopup(gifts);
     },
     choose: function (a) { finishEvent(+a); },
     shopbuy: function (a) {
