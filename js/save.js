@@ -1,86 +1,103 @@
-/* All saving and loading. The whole save is one JSON object.
-   Cloud save could be added later by changing only read() and write(). */
+/* Saving and loading. The whole save is one JSON object with a version number.
+   All other files read and change the save only through Save.data. */
 var Save = (function () {
-  'use strict';
-  var KEY = 'not-today-heroes-save';
-  var blocked = false;
+  var KEY = 'saltrust.save';
+  var data = null;
 
-  function read(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
-  function write(key, text) { try { localStorage.setItem(key, text); return true; } catch (e) { return false; } }
+  function fresh(now) {
+    var d = {
+      version: CFG.saveVersion,
+      createdAt: now,
+      lastSeen: now,
+      lastDayKey: dayKey(now),
+      stamina: CFG.stamina.max,
+      staminaAt: now,
+      store: {},
+      facilities: {},
+      crew: [],
+      candidate: null,
+      recruited: [],
+      areas: {},
+      trip: null,
+      seenHelp: {},
+      stats: { trips: 0, home: 0, fails: 0 }
+    };
+    Object.keys(CFG.items).forEach(function (k) { d.store[k] = CFG.start.store[k] || 0; });
+    Object.keys(CFG.facilities).forEach(function (k) { d.facilities[k] = { level: 1, stored: (CFG.start.stored && CFG.start.stored[k]) || 0, progress: 0 }; });
+    CFG.start.crew.forEach(function (id) { d.crew.push(newSurvivor(id)); });
+    return d;
+  }
 
-  // Adds anything missing from an older save, without touching what is there.
-  // A value of the wrong kind (or a broken number) is replaced by the default.
-  function fill(saved, fresh) {
-    Object.keys(fresh).forEach(function (k) {
-      var f = fresh[k], s = saved[k];
-      if (s === undefined || s === null) { if (f !== null) saved[k] = f; return; }
-      if (f === null) return;
-      if (Array.isArray(f) !== Array.isArray(s) || typeof f !== typeof s) { saved[k] = f; return; }
-      if (typeof f === 'number' && !isFinite(s)) { saved[k] = f; return; }
-      if (typeof f === 'object' && !Array.isArray(f) && k !== 'roster' && k !== 'album') fill(s, f);
+  function newSurvivor(id) {
+    var s = CFG.survivors[id];
+    return { id: id, hp: CFG.health.max, hungry: false, thirsty: false };
+  }
+
+  // Fills in anything an older save is missing, so old saves always load.
+  function upgrade(d, now) {
+    var f = fresh(now);
+    Object.keys(f).forEach(function (k) { if (d[k] === undefined || d[k] === null && f[k] !== null) d[k] = f[k]; });
+    Object.keys(CFG.items).forEach(function (k) { if (typeof d.store[k] !== 'number' || !isFinite(d.store[k]) || d.store[k] < 0) d.store[k] = 0; });
+    Object.keys(CFG.facilities).forEach(function (k) {
+      var fa = d.facilities[k];
+      if (!fa || typeof fa !== 'object') fa = d.facilities[k] = { level: 1, stored: 0, progress: 0 };
+      fa.level = clampInt(fa.level, 1, CFG.facilityLevels.max);
+      fa.stored = clampNum(fa.stored, 0, 1e6);
+      fa.progress = clampNum(fa.progress, 0, 1e12);
     });
-    return saved;
+    if (!Array.isArray(d.crew)) d.crew = f.crew;
+    d.crew = d.crew.filter(function (s) { return s && CFG.survivors[s.id]; });
+    if (!d.crew.length) d.crew = f.crew;
+    d.crew.forEach(function (s) { s.hp = clampNum(s.hp, 0, CFG.health.max); s.hungry = !!s.hungry; s.thirsty = !!s.thirsty; });
+    d.stamina = clampInt(d.stamina, 0, CFG.stamina.max);
+    ['createdAt', 'lastSeen', 'staminaAt'].forEach(function (k) { if (typeof d[k] !== 'number' || !isFinite(d[k])) d[k] = now; });
+    if (typeof d.lastDayKey !== 'string') d.lastDayKey = dayKey(now);
+    if (typeof d.areas !== 'object' || Array.isArray(d.areas)) d.areas = {};
+    if (!Array.isArray(d.recruited)) d.recruited = [];
+    if (typeof d.seenHelp !== 'object') d.seenHelp = {};
+    if (typeof d.stats !== 'object') d.stats = f.stats;
+    d.version = CFG.saveVersion;
+    return d;
   }
 
-  function upgrade(saved, now) {
-    // When the save format changes, convert old versions here, one step at a time:
-    // if (saved.version === 1) { ...; saved.version = 2; }
-    var state = fill(saved, Game.newState(now));
-    var known = CFG.characters, run = state.run;
-    Object.keys(run.roster).forEach(function (id) { if (!known[id]) delete run.roster[id]; });
-    Object.keys(run.roster).forEach(function (id) {
-      var m = run.roster[id];
-      m.copies = Math.max(1, m.copies || 1);
-      m.hp = m.hp >= 0 && m.hp <= 1 ? m.hp : 1;
-      m.out = m.out > 0 ? m.out : 0;
-      if (!CFG.weapons[m.weapon]) m.weapon = null;
-    });
-    // Forget anything that no longer exists in config.js, so old saves never crash.
-    Object.keys(run.weapons).forEach(function (id) { if (!CFG.weapons[id]) delete run.weapons[id]; });
-    Object.keys(run.items).forEach(function (id) { if (!CFG.items[id]) delete run.items[id]; });
-    Object.keys(run.boosts).forEach(function (id) { if (!CFG.boosts[id]) delete run.boosts[id]; });
-    if (!CFG.artifacts[run.artifact]) run.artifact = null;
-    run.offers = run.offers.filter(function (id) { return CFG.artifacts[id]; });
-    if (run.today && !(run.today.type === 'battle' || (run.today.type === 'event' && CFG.events[run.today.id]) || (run.today.type === 'shop' && Array.isArray(run.today.stock)))) run.today = null;
-    CFG.start.team.forEach(function (id) { if (!run.roster[id]) run.roster[id] = { copies: 1, hp: 1, weapon: null, out: 0 }; });
-    run.team = run.team.filter(function (id, i) { return run.roster[id] && run.team.indexOf(id) === i; }).slice(0, CFG.teamSize);
-    if (!run.team.length) run.team = CFG.start.team.slice();
-    ['souls', 'gems'].forEach(function (k) { state[k] = Math.max(0, state[k]); });
-    run.gold = Math.max(0, run.gold);
-    return state;
+  function clampNum(v, lo, hi) { v = Number(v); if (!isFinite(v)) v = lo; return Math.max(lo, Math.min(hi, v)); }
+  function clampInt(v, lo, hi) { return Math.round(clampNum(v, lo, hi)); }
+
+  function dayKey(t) {
+    var d = new Date(t);
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
 
-  function parse(text, now) {
-    if (!text) return null;
-    try {
-      var data = JSON.parse(text);
-      if (!data || typeof data !== 'object' || !data.run || !data.version) return null;
-      return upgrade(data, now);
-    } catch (e) { return null; }
-  }
-
-  // Returns { state, problem }. A save that cannot be read is kept aside, never thrown away.
   function load(now) {
-    var text = read(KEY), state = parse(text, now);
-    if (state) return { state: state, problem: '' };
-    if (text) {
-      write(KEY + '-broken', text);
-      state = parse(read(KEY + '-backup'), now);
-      if (state) return { state: state, problem: 'Your last save was damaged, so an earlier backup was loaded.' };
-      return { state: Game.newState(now), problem: 'Your save could not be read. A copy has been kept, and a new game was started.' };
+    var raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { raw = null; }
+    if (raw) {
+      try {
+        var d = JSON.parse(raw);
+        if (d && typeof d === 'object') { data = upgrade(d, now); return { data: data, isNew: false }; }
+      } catch (e) {
+        try { localStorage.setItem(KEY + '.broken', raw); } catch (e2) {}
+      }
     }
-    return { state: Game.newState(now), problem: '' };
+    data = fresh(now);
+    return { data: data, isNew: true };
   }
 
-  function store() {
-    if (blocked || !Game.state) return false;
-    return write(KEY, JSON.stringify(Game.state));
+  function write() {
+    if (!data) return false;
+    try { localStorage.setItem(KEY, JSON.stringify(data)); return true; } catch (e) { return false; }
   }
-  function backup() { if (!blocked && Game.state) write(KEY + '-backup', JSON.stringify(Game.state)); }
+
   function erase() {
-    blocked = true;      // stops the closing page from saving the old game again
-    try { localStorage.removeItem(KEY); localStorage.removeItem(KEY + '-backup'); } catch (e) { /* nothing to erase */ }
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    data = fresh(Date.now());
+    write();
+    return data;
   }
 
-  return { load: load, store: store, backup: backup, erase: erase, parse: parse, KEY: KEY };
+  return {
+    load: load, write: write, erase: erase, dayKey: dayKey, newSurvivor: newSurvivor,
+    get data() { return data; }, set data(v) { data = v; }
+  };
 })();

@@ -1,669 +1,452 @@
-/* Everything that appears on screen. Rules live in game.js, numbers in config.js. */
+/* Everything that appears on screen, outside the drawn building. */
 var UI = (function () {
-  'use strict';
-  var G = Game, C = CFG, f = Game.short;
   var $ = function (id) { return document.getElementById(id); };
-  var tab = 'tower', battle = null, autoTimer = 0, modalQueue = [], modalOpen = false;
+  var tab = 'boat';
+  var I = CFG.items;
 
-  function S() { return G.state; }
-  function pct(x) { return Math.round(x * 100); }
-  function img(id, cls) { return '<img alt="" class="' + (cls || '') + '" src="' + Sprites.url(id, C.skins[S().meta.wear[id]]) + '">'; }
-
-  // A button that greys itself out when the player cannot afford it.
-  function buy(act, arg, cost, money, label, extra) {
-    return '<button class="buy ' + (money === 'souls' ? 'soul' : money === 'gems' ? 'gem' : '') + ' ' + (extra || '') +
-      '" data-act="' + act + '" data-arg="' + arg + '" data-cost="' + cost + '" data-money="' + money + '">' + label + '</button>';
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function fmtTime(ms) {
+    var s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+    if (h) return h + 'h ' + m + 'm';
+    if (m) return m + 'm ' + (s % 60) + 's';
+    return (s % 60) + 's';
   }
-  var ICON = { gold: '<i class="g"></i>', souls: '🔮', gems: '💎' };
-  function wallet(money) { return money === 'gold' ? S().run.gold : S()[money]; }
-
-  // ---------- Panels ----------
-  var TABS = {
-    tower:  { icon: '🏰', name: 'Tower', html: towerHtml },
-    team:   { icon: '👥', name: 'Team', html: teamHtml },
-    summon: { icon: '🔮', name: 'Summon', html: summonHtml },
-    bag:    { icon: '🎒', name: 'Bag', html: bagHtml },
-    wheel:  { icon: '🎡', name: 'Wheel', html: wheelHtml },
-    goals:  { icon: '🏆', name: 'Goals', html: goalsHtml, dot: function () { return C.goals.some(G.goalReady); } }
-  };
-
-  // ---------- Small pieces ----------
-  // Anything the player can be given: defender, weapon, artifact or item.
-  function thing(g) {
-    if (g.kind === 'character') return { pic: img(g.id), name: C.characters[g.id].name, r: g.r, sub: C.rarities[g.r] };
-    if (g.kind === 'weapon') { var w = C.weapons[g.id]; return { pic: em(C.weaponTypes[w.type]), name: w.name, r: w.r, sub: weaponText(w) }; }
-    var t = g.kind === 'artifact' ? C.artifacts[g.id] : C.items[g.id];
-    return { pic: em(t.icon), name: t.name, r: g.kind === 'artifact' ? 3 : 0, sub: t.text };
+  function costHtml(cost) {
+    var d = Save.data;
+    return Object.keys(cost).map(function (k) {
+      var ok = d.store[k] >= cost[k];
+      return '<span class="' + (ok ? '' : 'no') + '">' + I[k].icon + ' ' + cost[k] + '</span>';
+    }).join(' ');
   }
-  function em(x) { return '<span class="em">' + x + '</span>'; }
-  var STAT = { atk: 'damage', hp: 'health', speed: 'speed', crit: 'critical chance', skill: 'skill power', gold: 'gold', leech: 'life steal', guard: 'starting shield', thorns: 'damage given back',
-    haste: 'skill speed', reflect: 'damage given back', foeHp: 'challenger health' };
-  function weaponText(w, fit) {
-    return Object.keys(STAT).filter(function (k) { return w[k]; }).map(function (k) { return '+' + pct(w[k] * (fit || 1)) + '% ' + STAT[k]; }).join(', ');
-  }
-  function buffText(b) { var n = b.stat === 'foeHp' ? -b.amt : b.amt; return (n > 0 ? '+' : '') + pct(n) + '% ' + STAT[b.stat] + ' for ' + b.days + (b.days === 1 ? ' battle' : ' battles'); }
-  function card(icon, title, text, side) {
-    return '<div class="card">' + em(icon) + '<div class="grow">' + title + '<small>' + text + '</small></div>' + (side || '') + '</div>';
+  function itemsHtml(obj) {
+    var ks = Object.keys(obj).filter(function (k) { return obj[k] > 0; });
+    if (!ks.length) return '<span class="sub">Nothing</span>';
+    return ks.map(function (k) { return I[k].icon + ' ' + I[k].name + ' ×' + obj[k]; }).join(', ');
   }
 
-  function towerHtml() {
-    var h = '<h2>Upgrades <small>lost when you reset</small></h2>';
-    Object.keys(C.upgrades).forEach(function (id) {
-      var u = C.upgrades[id], n = S().run.upgrades[id], cost = G.upgradeCost(id);
-      h += '<div class="card"><span class="em">' + u.icon + '</span><div class="grow">' + u.name + ' <small style="display:inline">Lv ' + n +
-        '</small><small>+' + pct(u.step * n) + '% ' + u.text + '</small></div>' +
-        buy('upgrade', id, cost, 'gold', '<i class="g"></i> ' + f(cost)) + '</div>';
-    });
-    var p = G.resetPreview();
-    h += '<h2>Start again</h2><div class="card"><span class="em">🌙</span><div class="grow">Reset to Day 1<small>' +
-      (p.bonus ? 'You would get ' + f(p.refund) + ' back + ' + f(p.bonus) + ' bonus Souls'
-               : 'Bonus Souls start after you survive Day ' + C.reset.firstDay) +
-      '</small></div><button class="buy plain" data-act="reset">Reset</button></div>';
-    return h;
+  var toastT = 0;
+  function toast(msg) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastT);
+    toastT = setTimeout(function () { t.classList.remove('show'); }, 2600);
   }
 
-  function teamHtml() {
-    var run = S().run, owned = Object.keys(run.roster).sort(function (a, b) { return C.characters[b].r - C.characters[a].r; });
-    var h = '<h2>Your defenders <small>' + run.team.length + ' of ' + C.teamSize + ' in the team</small></h2><button class="buy best" data-act="best">⭐ Best team and weapons</button><div class="grid">';
-    owned.forEach(function (id) {
-      var c = C.characters[id], m = run.roster[id], on = run.team.indexOf(id);
-      h += '<button class="tile r' + c.r + (on >= 0 ? ' team' : '') + '" data-act="character" data-arg="' + id + '">' +
-        (on >= 0 ? '<span class="tagl">#' + (on + 1) + '</span>' : '') + (m.copies > 1 ? '<span class="tag">x' + m.copies + '</span>' : '') +
-        (m.out ? '<span class="tagb">🧳 ' + m.out + '</span>' : m.weapon ? '<span class="tagb">' + C.weaponTypes[C.weapons[m.weapon].type] + '</span>' : '') +
-        img(id) + c.name + '<div class="hp"><i style="transform:scaleX(' + m.hp + ')"></i></div></button>';
-    });
-    h += '</div><p class="note">The defender in spot #1 gets attacked first. If everyone falls, the tower fights on alone.<br>❤️ Everyone regains ' + pct(C.battle.recover + G.bonus('recover')) + '% health each day, in the team or not. Anyone who falls starts the next day with only that.</p><h2>Not found this run</h2><div class="grid">';
-    Object.keys(C.characters).forEach(function (id) {
-      if (run.roster[id]) return;
-      var known = S().meta.album[id], c = C.characters[id];
-      h += '<button class="tile r' + c.r + (known ? '' : ' unknown') + '" data-act="character" data-arg="' + id + '">' + img(id) + (known ? c.name : '???') + '</button>';
-    });
-    var met = S().meta.met, foes = Object.keys(C.enemies).concat(Object.keys(C.bosses));
-    h += '</div><h2>Challenger guide <small>' + foes.filter(function (id) { return met[id]; }).length + ' of ' + foes.length + ' met</small></h2><div class="grid">';
-    foes.forEach(function (id) {
-      h += '<button class="tile' + (met[id] ? '' : ' unknown') + '" data-act="foe" data-arg="' + id + '">' + img(id) + (met[id] ? foeKind(id) : '???') + '</button>';
-    });
-    return h + '</div>';
+  // ---------- Modal ----------
+  var modalClose = null;
+  function modal(html, onClose) {
+    var m = $('modal');
+    m.innerHTML = '<div class="box">' + html + '</div>';
+    m.classList.remove('hidden');
+    modalClose = onClose || null;
+  }
+  function closeModal() {
+    $('modal').classList.add('hidden');
+    $('modal').innerHTML = '';
+    var f = modalClose; modalClose = null;
+    if (f) f();
   }
 
-  function summonHtml() {
-    var cost = C.gacha.cost;
-    var h = '<h2>Summon defenders</h2><div class="card"><span class="em">🔮</span><div class="grow">Pulling a defender you already have makes them stronger.' +
-      '<small>Epic or better within ' + (C.gacha.pityAt - S().run.pity) + ' pulls</small></div></div><div class="pair">' +
-      pullButtons('character') + '</div>';
-    h += '<h2>Summon gear</h2>' + card('🗡️', 'Weapons and artifacts', 'Artifact ' + pct(C.gearGacha.artifact) + '%, weapon ' + pct(1 - C.gearGacha.artifact) + '%') + '<div class="pair">' + pullButtons('gear') + '</div>';
-    h += '<p class="note" style="padding-top:8px">Souls you spend come back when you reset, but your team and gear are lost. Spend them freely!</p>';
-    var gem = C.gacha.gemCost;
-    h += '<h2>Pay with Gems <small>come back as Souls</small></h2><div class="pair">' +
-      buy('pull', '1 character gems', gem, 'gems', 'Defender<br>💎 ' + gem) + buy('pull', '1 gear gems', gem, 'gems', 'Gear<br>💎 ' + gem) + '</div>';
-    return h + '<h2>Defender chances</h2><p class="note">' + oddsText() + '</p><h2>Gear chances</h2><p class="note">' + gearOddsText() + '</p>';
-  }
-  function pullButtons(pool) {
-    var cost = C.gacha.cost;
-    var most = Math.min(500, Math.floor(S().souls / cost)), list = most >= 20 ? [1, 10, most] : [1, 10];
-    return list.map(function (n) { return buy('pull', n + ' ' + pool + ' souls', cost * n, 'souls', n + (n === 1 ? ' pull' : ' pulls') + '<br>🔮 ' + f(cost * n)); }).join('');
-  }
-  function one(x) { return Math.round(x * 1000) / 10; }
-  function gearOddsText() {
-    var a = C.gearGacha.artifact;
-    return C.gearGacha.weaponRates.map(function (w, i) { return '<span class="t' + i + '">' + C.rarities[i] + ' weapon ' + one(w * (1 - a)) + '%</span>'; }).join('<br>') +
-      '<br><span class="t3">Artifact ' + one(a) + '%</span><br>Everything in the same group has an equal chance.';
+  // ---------- Boat screens ----------
+  function renderRes() {
+    var d = Save.data, now = Date.now();
+    var keys = ['water', 'food', 'wood', 'scrap', 'cloth', 'parts'];
+    var html = keys.map(function (k) { return '<div class="r" title="' + I[k].name + '">' + I[k].icon + ' ' + d.store[k] + '</div>'; }).join('');
+    var next = Game.nextStaminaIn(now);
+    html += '<div class="r" title="Stamina">⚡ ' + d.stamina + '/' + CFG.stamina.max + (next ? ' <small>+1 in ' + fmtTime(next) + '</small>' : '') + '</div>';
+    $('res').innerHTML = html;
   }
 
-  function bagHtml() {
-    var run = S().run, h = '<h2>Artifact <small>only one can be active</small></h2>';
-    var a = run.artifact && C.artifacts[run.artifact];
-    h += a ? card(a.icon, a.name, a.text) : card('▫️', 'None yet', 'Found from gear summons, shops, events and the wheel');
-    h += '<h2>Items</h2>';
-    Object.keys(C.items).forEach(function (id) {
-      var it = C.items[id], n = run.items[id] || 0;
-      if (n) h += card(it.icon, it.name + ' x' + n, it.text, '<button class="buy plain" data-act="item" data-arg="' + id + '">Use</button>');
-    });
-    if (!Object.keys(run.items).some(function (k) { return run.items[k]; })) h += '<p class="note">No items. Shops and events have them.</p>';
-    h += '<h2>Active effects</h2>';
-    run.buffs.forEach(function (b) { h += card(b.amt > 0 ? '⬆️' : '⬇️', b.name, buffText(b)); });
-    if (run.revive) h += card(C.items.revive.icon, 'Feather ready', C.items.revive.text);
-    Object.keys(run.boosts).forEach(function (id) { h += card(C.boosts[id].icon, C.boosts[id].name, C.boosts[id].text); });
-    if (!run.buffs.length && !run.revive && !Object.keys(run.boosts).length) h += '<p class="note">Nothing active.</p>';
-    h += '<h2>Weapons <small>tap a defender in Team to equip</small></h2>';
-    var ws = Object.keys(run.weapons).filter(function (id) { return run.weapons[id]; });
-    ws.sort(function (x, y) { return C.weapons[y].r - C.weapons[x].r; }).forEach(function (id) {
-      var w = C.weapons[id];
-      h += card(C.weaponTypes[w.type], '<span class="t' + w.r + '">' + w.name + '</span> x' + run.weapons[id], weaponText(w) + ' · ' + G.spareWeapons(id) + ' spare');
-    });
-    return ws.length ? h : h + '<p class="note">No weapons yet.</p>';
+  function render() {
+    renderRes();
+    var v = $('view');
+    var scroll = v.scrollTop;
+    if (tab === 'boat') v.innerHTML = boatHtml();
+    else if (tab === 'crew') v.innerHTML = crewHtml();
+    else if (tab === 'bench') v.innerHTML = benchHtml();
+    else v.innerHTML = sailHtml();
+    v.scrollTop = scroll;
+    Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === tab); });
   }
 
-  var wheelTurn = 0;
-  function wheelHtml() {
-    if (!S().meta.wheel) return '<h2>Lucky wheel</h2>' + card('🔒', 'Locked', 'Survive Day ' + C.wheel.unlockDay + ' once to unlock it for good.');
-    var run = S().run, n = C.wheel.slices.length, w = G.wheelWeights(run.wheel.level), sum = w.reduce(function (a, b) { return a + b; }, 0);
-    var h = '<div id="wheelbox"><div id="pointer">▼</div><div id="disc" style="transform:rotate(' + wheelTurn + 'deg)">' + C.wheel.slices.map(function (s, i) {
-      return '<span style="transform:rotate(' + (i + 0.5) * 360 / n + 'deg)">' + s.icon + '</span>';
-    }).join('') + '</div></div>';
-    var cost = G.spinCost();
-    h += '<div class="pair">' + buy('spin', '', cost, 'gold', 'Spin<br>' + ICON.gold + ' ' + f(cost));
-    if (run.wheel.level < C.wheel.maxLevel) { var up = G.wheelUpgradeCost(); h += buy('wheelup', '', up, 'gold', 'Better odds<br>' + ICON.gold + ' ' + f(up)); }
-    else h += '<button class="buy plain off">Best odds<br>reached</button>';
-    h += '</div><p class="note" style="padding-top:8px">Wheel level ' + run.wheel.level + ' of ' + C.wheel.maxLevel + '. Each spin costs more until the next day.</p><h2>Chances</h2><p class="note">';
-    return h + C.wheel.slices.map(function (s, i) { return s.icon + ' ' + s.name + ' ' + one(w[i] / sum) + '%'; }).join('<br>') + '</p>';
+  function hint(id, html) {
+    if (Save.data.seenHelp[id]) return '';
+    return '<div class="hint">' + html + ' <button class="btn small ghost" data-act="okhelp" data-id="' + id + '">Got it</button></div>';
   }
 
-  function goalsHtml() {
-    var h = '<h2>Goals <small>earn free Gems</small></h2>';
-    C.goals.slice().sort(function (a, b) { return rank(a) - rank(b); }).forEach(function (g) {
-      var done = S().meta.goals[g.id], now = Math.min(g.n, G.goalProgress(g));
-      h += card(done ? '✅' : '🎯', g.text, now + ' / ' + g.n,
-        done ? '' : G.goalReady(g) ? '<button class="buy gem" data-act="claim" data-arg="' + g.id + '">Claim<br>💎 ' + g.gems + '</button>' : '<small>💎 ' + g.gems + '</small>');
-    });
-    h += '<h2>Run boosts <small>Gems come back as Souls</small></h2>';
-    Object.keys(C.boosts).forEach(function (id) {
-      var b = C.boosts[id];
-      h += card(b.icon, b.name, b.text, S().run.boosts[id] ? '<small>Active</small>' : buy('boost', id, b.gems, 'gems', '💎 ' + b.gems));
-    });
-    h += '<h2>Skins <small>kept forever, not refunded</small></h2>';
-    Object.keys(C.skins).forEach(function (id) {
-      var k = C.skins[id], on = S().meta.wear[k.who] === id;
-      h += '<div class="card"><img alt="" style="width:40px;height:50px" src="' + Sprites.url(k.who, k) + '"><div class="grow">' + k.name + '<small>for ' + C.characters[k.who].name + '</small></div>' +
-        (S().meta.skins[id] ? '<button class="buy plain" data-act="wear" data-arg="' + id + '">' + (on ? 'Take off' : 'Wear') + '</button>' : buy('skin', id, k.gems, 'gems', '💎 ' + k.gems)) + '</div>';
-    });
-    return h;
-  }
-  function rank(g) { return G.goalReady(g) ? 0 : S().meta.goals[g.id] ? 2 : 1; }
-  function oddsText() {
-    return C.rarities.map(function (r, i) {
-      var n = Object.keys(C.characters).filter(function (k) { return C.characters[k].r === i; }).length;
-      return '<span class="t' + i + '">' + r + ' ' + pct(C.gacha.rates[i]) + '%</span> (' + n + ' defenders, equal chance)';
-    }).join('<br>');
-  }
+  function boatHtml() {
+    var d = Save.data, h = '';
+    h += hint('boat', '<b>Your crew lives on this boat.</b> The machines below fill up over time, even when the game is closed. Tap <b>Collect</b>, then <b>Set sail</b> to scavenge for what they cannot make.');
+    var meal = d.crew.length;
+    var short = [];
+    if (d.store.food < meal) short.push('food');
+    if (d.store.water < meal) short.push('water');
+    var mid = new Date(); mid.setHours(24, 0, 0, 0);
+    h += '<div class="card"><div class="row"><div class="icon">🌙</div><div class="grow"><h3>Daily meal in ' + fmtTime(mid.getTime() - Date.now()) + '</h3><div class="sub">The crew of ' + meal + ' needs ' + meal + ' 🥫 food and ' + meal + ' 💧 water.' +
+      (short.length ? ' <span class="tag bad">Not enough ' + short.join(' and ') + '</span>' : ' <span class="tag good">Enough for tonight</span>') + '</div></div></div></div>';
 
-  // ---------- Drawing ----------
-  function draw() {
-    $('panel').innerHTML = TABS[tab].html();
-    $('tabs').innerHTML = Object.keys(TABS).map(function (k) {
-      return '<button data-act="tab" data-arg="' + k + '" class="' + (k === tab ? 'on' : '') + '"><span>' + TABS[k].icon + '</span>' + TABS[k].name +
-        (TABS[k].dot && TABS[k].dot() ? '<i class="dot"></i>' : '') + '</button>';
-    }).join('');
-    drawControls();
-    if (!battle) drawField();
-    money();
-  }
-  function drawControls() {
-    var s = S().settings;
-    $('auto').className = 'side' + (s.auto ? ' on' : '');
-    $('auto').innerHTML = 'Auto<br>' + (s.auto ? 'on' : 'off');
-    $('speed').innerHTML = 'Speed<br>' + s.speed + 'x';
-    var t = S().run.today;
-    var w = battle ? '' : waiting();
-    $('start').classList.toggle('waiting', !!w);
-    $('start').textContent = battle ? 'Skip battle' : w === 'shop' ? 'Back to merchant' : w === 'event' ? 'Back to event' : w === 'artifact' ? 'Choose artifact'
-      : (S().run.tries ? 'Retry Day ' : t ? 'Continue Day ' : 'Start Day ') + S().run.day;
-  }
-  function money() {
-    var s = S();
-    $('gold').textContent = f(s.run.gold);
-    $('souls').textContent = f(s.souls);
-    $('gems').textContent = f(s.gems);
-    if ($('shopgold')) $('shopgold').textContent = f(s.run.gold);
-    var r = G.idlePerSecond() * 60;
-    $('rate').textContent = r ? '+' + f(r) + '/min' : '';
-    document.querySelectorAll('[data-cost]').forEach(function (b) {
-      b.classList.toggle('off', wallet(b.dataset.money) < +b.dataset.cost);
-    });
-  }
-  function unitHtml(u) {
-    return '<div class="unit' + (u.boss ? ' boss' : '') + '" id="u-' + u.key + '">' + img(u.id) +
-      '<div class="hp"><i style="transform:scaleX(' + u.hp + ')"></i><i class="sh" style="transform:scaleX(0)"></i></div>' + (u.side === 1 ? '<span class="who">' + u.name + '</span>' : '') + '</div>';
-  }
-  function foeInfo(id) { return C.enemies[id] || C.bosses[id]; }
-  function foeKind(id) { return C.enemies[id] ? C.enemies[id].kind : C.bosses[id].name; }
-  function drawTower() {
-    $('tower').innerHTML = '<div id="u-tower"><img alt="" src="' + Sprites.tower() + '"><div class="hp"><i></i><i class="sh" style="transform:scaleX(0)"></i><b>🏰 ' + f(G.towerStats().hp) + '</b></div></div>';
-  }
-  function drawField() {
-    var run = S().run, boss = C.enemyScale.bossEvery, next = boss - ((run.day - 1) % boss) - 1;
-    $('day').textContent = 'Day ' + run.day;
-    $('hint').textContent = next === 0 ? '⚠️ Boss today' : 'Boss in ' + next + (next === 1 ? ' day' : ' days');
-    $('field').classList.toggle('boss', next === 0);
-    $('foes').innerHTML = '';
-    drawTower();
-    $('allies').innerHTML = G.fighters().map(function (id) { return unitHtml({ key: id, id: id, hp: run.roster[id].hp }); }).join('');
-  }
-
-  // ---------- Watching a battle ----------
-  function fightTitle() {
-    var fresh = battle.units.filter(function (u) { return u.side === 1 && !S().meta.met[u.id]; })[0];
-    var boss = battle.units.filter(function (u) { return u.boss; })[0];
-    return boss ? 'Boss: ' + boss.name + '!' : fresh ? 'New challenger: ' + foeKind(fresh.id) + '!' : '';
-  }
-  function startDay() {
-    clearTimeout(autoTimer);
-    if (battle || modalOpen) return;
-    if (S().run.offers.length) return offerPopup();      // settle this before the next day
-    var today = G.startDay();
-    if (today.type === 'event') return eventDay(today);
-    if (today.type === 'shop') return shopPopup();
-    battle = G.startBattle();
-    battle.at = 0; battle.clock = 0; battle.last = performance.now();
-    $('foes').innerHTML = battle.units.filter(function (u) { return u.side === 1; }).map(unitHtml).join('');
-    $('allies').innerHTML = battle.units.filter(function (u) { return u.side === 0; }).map(unitHtml).join('');
-    drawTower();
-    $('banner').textContent = !battle.units.some(function (u) { return u.side === 0; }) ? 'The tower stands alone!' : fightTitle();
-    drawControls();
-    requestAnimationFrame(frame);
-  }
-  function frame(now) {
-    if (!battle) return;
-    battle.clock += Math.max(0, now - battle.last) / 1000 * S().settings.speed;
-    battle.last = now;
-    var late = battle.events.length && battle.clock - battle.seconds > 1;
-    while (battle.at < battle.events.length && battle.events[battle.at].t <= battle.clock) show(battle.events[battle.at++], late);
-    if (battle.clock >= battle.seconds + 0.5) endBattle(); else requestAnimationFrame(frame);
-  }
-  var ICONS = { stun: '❄️', weak: '⬇️', rally: '⬆️', shield: '🛡️', poison: '☠️', mark: '🎯', hush: '🤐', pep: '⏩', spikes: '🌵' };
-  function show(e, quiet) {
-    var el = $('u-' + (e.u ? e.u.key : e.src));
-    if (!el) return;
-    if (e.u) {
-      var bars = el.querySelectorAll('.hp i');
-      bars[0].style.transform = 'scaleX(' + e.u.hp + ')';
-      bars[1].style.transform = 'scaleX(' + Math.min(1, e.u.sh) + ')';
-    }
-    if (e.k === 'ko') { el.classList.add('ko'); if (!quiet) beep('ko'); }
-    if (e.k === 'revive') el.classList.remove('ko');
-    if (quiet) return;
-    var up = el.parentNode.id === 'allies' ? -1 : 1;
-    if (e.k === 'attack' && e.src !== 'tower' && el.animate) el.firstChild.animate([{ translate: '0 0' }, { translate: '0 ' + 14 * up + 'px' }, { translate: '0 0' }], 220);
-    if (e.k === 'hit') { if (e.n >= 0.5) float(el, f(Math.max(1, e.n)) + (e.crit ? '!' : ''), e.crit ? 'crit' : ''); flash(el); beep('hit'); }
-    if (e.k === 'heal') float(el, '+' + f(e.n), 'heal');
-    if (e.k === 'revive') float(el, 'Back up!', 'heal');
-    if (ICONS[e.k]) float(el, ICONS[e.k], '');
-    if (e.k === 'skill' && e.name) float(el, e.name, 'skill');
-  }
-  function flash(el) {
-    el.classList.add('hurt');
-    setTimeout(function () { el.classList.remove('hurt'); }, 90);
-  }
-  function float(el, text, cls) {
-    if (el.querySelectorAll('.float').length > 4) return;
-    var d = document.createElement('div');
-    d.className = 'float ' + cls;
-    d.textContent = text;
-    el.appendChild(d);
-    var x = (Math.random() * 24 - 12);
-    if (!d.animate) { setTimeout(function () { d.remove(); }, 600); return; }
-    d.animate([{ transform: 'translate(calc(-50% + ' + x + 'px), 0)', opacity: 1 }, { transform: 'translate(calc(-50% + ' + x + 'px), -34px)', opacity: 0 }],
-      { duration: cls === 'skill' ? 900 : 650, easing: 'ease-out' }).onfinish = function () { d.remove(); };
-  }
-  function endBattle() {
-    var b = battle;
-    battle = null;
-    var r = G.finishBattle(b);
-    if (r) {
-      $('banner').textContent = r.win ? (r.towerHeld ? 'The tower held!' : 'Not today, heroes!') : 'The tower has fallen...';
-      var rest = (r.fallen || []).map(function (id) { return C.characters[id].name; }).join(', ');
-      toast(r.win ? 'Day ' + b.day + ' survived  +' + f(r.gold) + ' <i class="g"></i>' + (rest ? '<br>💔 Badly hurt: ' + rest : '') : 'Your team is back to the health it had before this fight. Heal, upgrade and retry, or reset.');
-      beep(r.win ? 'win' : 'lose');
-      if (!r.win) S().settings.auto = false;
-      if (r.wheel) wheelNews();
-    }
-    Save.store();
-    draw();
-    queueAuto();
-  }
-  function queueAuto() {
-    clearTimeout(autoTimer);
-    if (S().settings.auto && !battle && !modalOpen && !waiting()) autoTimer = setTimeout(startDay, C.autoDelayMs);
-  }
-
-  // ---------- Event and shop days ----------
-  function wheelNews() { popup('<div class="big">🎡</div><h3>Lucky wheel unlocked!</h3><p>Open the Wheel tab to spin it. It stays unlocked forever, even after a reset.</p>' + ok()); }
-  // Something the player still has to decide. It is kept in the save and never times out.
-  function waiting() {
-    var run = S().run, t = run.today;
-    if (run.offers.length) return 'artifact';
-    if (t && t.type === 'shop') return 'shop';
-    if (t && t.type === 'event' && C.events[t.id].choices) return 'event';
-    return '';
-  }
-  var LATER = '<button class="buy plain" data-act="later">🔍 Look around first</button>';
-  // Helps the player decide: what they already have, and who could use it.
-  function ownedText(g) {
-    var run = S().run;
-    if (g.kind === 'item') return 'You have ' + (run.items[g.id] || 0);
-    if (g.kind === 'artifact') return run.artifact ? 'Active now: ' + C.artifacts[run.artifact].name : 'You have no artifact';
-    var who = Object.keys(run.roster).filter(function (id) { return G.weaponFit(id, g.id); });
-    who.sort(function (a, b) { return G.weaponFit(b, g.id) - G.weaponFit(a, g.id); });
-    return 'You have ' + (run.weapons[g.id] || 0) + ' · ' + (who.length ? 'Fits ' + who.map(function (id) { return C.characters[id].name + ' ' + pct(G.weaponFit(id, g.id)) + '%'; }).join(', ') : 'Fits nobody you have');
-  }
-  function eventDay(t) {
-    var ev = C.events[t.id];
-    if (!ev.choices && S().settings.auto) return finishEvent(-1);       // nothing to choose, so Auto carries on
-    popup('<div class="big">' + ev.icon + '</div><h3>' + ev.title + '</h3><p>' + ev.text + '</p>' + (ev.choices || []).map(function (c, i) {
-      var cost = G.choiceCost(c);
-      return cost ? buy('choose', i, cost, 'gold', c.label + ' ' + ICON.gold + ' ' + f(cost)) : '<button class="buy" data-act="choose" data-arg="' + i + '">' + c.label + '</button>';
-    }).join('') + '<button class="buy plain" data-act="choose" data-arg="-1">' + (ev.choices ? 'No thanks, end the day' : 'See what happens') + '</button>' + (ev.choices ? LATER : ''));
-  }
-  function resultText(r) {
-    switch (r.text) {
-      case 'gold': return 'You gain ' + ICON.gold + ' ' + f(r.n);
-      case 'lost': return 'You lose ' + ICON.gold + ' ' + f(r.n);
-      case 'nothing': return 'You win nothing. Better luck next time.';
-      case 'healed': return 'Everyone is fully healed';
-      case 'hurt': return 'Everyone loses ' + pct(r.n) + '% health';
-      case 'buff': return r.buff.name + ': ' + buffText(r.buff);
-      case 'empty': return 'The storeroom was empty, so nothing was lost';
-      case 'eaten': return 'You lost 1 ' + C.items[r.id].name;
-      case 'stayed': return 'Nobody could be spared, so everyone stayed';
-      case 'away': return C.characters[r.id].name + ' is away for ' + r.n + ' battles';
-      case 'got': var t = thing(r.got); return 'You got <span class="t' + t.r + '">' + t.name + '</span>';
-    }
-  }
-  function finishEvent(choice) {
-    var t = S().run.today, day = S().run.day, ev = C.events[t.id], end = G.resolveEvent(choice);
-    if (!end) return toast('Not enough gold.');
-    if (modalOpen) nextPopup();
-    var lines = end.results.map(resultText).concat('Day ' + day + ' survived  +' + f(end.gold) + ' ' + ICON.gold);
-    $('banner').textContent = 'Day ' + day + ' survived';
-    if (S().settings.auto && !ev.choices) toast(ev.title + '<br>' + lines.join('<br>'));
-    else popup('<div class="big">' + ev.icon + '</div><h3>' + ev.title + '</h3><p>' + lines.join('<br>') + '</p>' + ok());
-    if (end.wheel) wheelNews();
-    offerPopup();
-    Save.store(); draw(); queueAuto();
-  }
-  function shopPopup() {
-    var stock = S().run.today.stock;
-    popup('<div class="big">🧙</div><h3>Travelling merchant</h3><p>You have ' + ICON.gold + ' <span id="shopgold">' + f(S().run.gold) + '</span></p>' + stock.map(function (it, i) {
-      var t = thing(it);
-      return '<div class="card">' + t.pic + '<div class="grow"><span class="t' + t.r + '">' + t.name + '</span><small>' + t.sub + '</small><small class="own">' + ownedText(it) + '</small></div>' +
-        (it.sold ? '<small>Sold</small>' : buy('shopbuy', i, it.cost, 'gold', ICON.gold + ' ' + f(it.cost))) + '</div>';
-    }).join('') + LATER + '<button class="buy plain" data-act="leave">Leave shop, end the day</button>');
-  }
-  // Shown whenever a second artifact turns up.
-  function offerPopup() {
-    if (!S().run.offers.length) return;
-    var now = C.artifacts[S().run.artifact], next = C.artifacts[S().run.offers[0]], gold = ICON.gold + ' ' + f(C.artifactScrapX * G.baseGold());
-    popup('<h3>Choose one artifact</h3><p>The other is sold for ' + gold + '.</p>' + card(next.icon, 'New: ' + next.name, next.text) +
-      '<button class="buy" data-act="offer" data-arg="1">Take the new one</button>' + card(now.icon, 'Now: ' + now.name, now.text) +
-      '<button class="buy plain" data-act="offer" data-arg="">Keep this one</button>' + LATER);
-  }
-
-  // ---------- Pop-ups ----------
-  // Pop-ups wait in line, so two never cover each other.
-  function popup(html) { modalQueue.push(html); if (!modalOpen) nextPopup(); }
-  function nextPopup() {
-    var html = modalQueue.shift();
-    modalOpen = html !== undefined;
-    $('modal').className = modalOpen ? 'show' : '';
-    $('modal').innerHTML = modalOpen ? '<div class="box" role="dialog">' + html + '</div>' : '';
-    if (modalOpen) { $('modal').firstChild.scrollTop = 0; money(); } else queueAuto();
-  }
-  function ok(label) { return '<button class="buy" data-act="close">' + (label || 'OK') + '</button>'; }
-  var toastTimer = 0, spinning = false;
-  function toast(text) {
-    $('toast').innerHTML = text;
-    $('toast').className = 'show';
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { $('toast').className = ''; }, 2200);
-  }
-
-  function characterPopup(id) {
-    var c = C.characters[id], owned = S().run.roster[id];
-    if (!owned && !S().meta.album[id]) return popup('<h3>???</h3><p>Summon to discover this defender.</p>' + ok());
-    var s = G.stats(id), on = S().run.team.indexOf(id) >= 0;
-    popup(img(id, 'hero') + '<h3>' + c.name + '</h3><p><span class="t' + c.r + '">' + C.rarities[c.r] + '</span> · ' + c.kind + (owned ? ' · x' + owned.copies : '') + (owned && owned.out ? '<br>🧳 Away for ' + owned.out + (owned.out === 1 ? ' more battle' : ' more battles') : '') + '</p>' +
-      '<p>❤️ ' + f(s.hp) + ' &nbsp; ⚔️ ' + f(s.atk) + ' &nbsp; ⏱️ ' + s.iv.toFixed(1) + 's</p>' +
-      '<div class="card"><div class="grow"><b>' + s.skill.name + '</b><small>' + C.skillText[c.skill.type].replace('{p%}', pct(s.skill.p) + '%') + ' Every ' + s.skill.cd + ' seconds.</small></div></div>' +
-      (owned ? gearHtml(id) + '<button class="buy" data-act="team" data-arg="' + id + '">' + (on ? 'Remove from team' : 'Add to team') + '</button>' : '<p>Not in this run. Summon to find them again.</p>') +
-      '<button class="buy plain stay" data-act="close">Close</button>');
-  }
-  function foePopup(id) {
-    var e = foeInfo(id);
-    if (!S().meta.met[id]) return popup('<h3>???</h3><p>' + (C.bosses[id] ? 'A boss you have not faced yet.' : 'First seen around Day ' + e.from + '.') + '</p>' + ok());
-    popup(img(id, 'hero') + '<h3>' + foeKind(id) + '</h3><p>' + (e.names ? 'Also known as ' + e.names.join(', ') : 'Boss') + '</p><p>' + e.tip + '</p>' +
-      '<div class="card"><div class="grow"><b>' + e.skill.name + '</b><small>' + C.skillText[e.skill.type].replace('{p%}', pct(e.skill.p) + '%') + ' Every ' + e.skill.cd + ' seconds.</small></div></div>' + ok());
-  }
-  // Changes a weapon from the defender pop-up and keeps the player's place in the list.
-  function changeWeapon(id, change) {
-    if (battle) return toast('Wait until the battle is over.');
-    if (!change()) return;
-    beep('buy');
-    var at = $('modal').firstChild.scrollTop;
-    nextPopup(); characterPopup(id);
-    if (modalOpen) $('modal').firstChild.scrollTop = at;
-    draw();
-  }
-  function gearHtml(id) {
-    var m = S().run.roster[id], uses = C.characters[id].uses, h = '';
-    var list = Object.keys(S().run.weapons).filter(function (w) { return S().run.weapons[w] && G.weaponFit(id, w); });
-    list.sort(function (a, b) { return C.weapons[b].r - C.weapons[a].r || G.weaponFit(id, b) - G.weaponFit(id, a); });
-    h += '<p><small>Uses ' + uses.map(function (u, i) { return C.weaponTypes[u] + ' ' + u + ' ' + (i ? pct(C.offTypePower) : 100) + '%'; }).join(' · ') + '</small></p>';
-    list.forEach(function (w) {
-      var x = C.weapons[w], on = m.weapon === w;
-      function row(note, button) {
-        h += card(C.weaponTypes[x.type], '<span class="t' + x.r + '">' + x.name + '</span>', weaponText(x, G.weaponFit(id, w)) + (note ? '<br>' + note : ''), button);
+    Object.keys(CFG.facilities).forEach(function (id) {
+      var f = CFG.facilities[id], fa = d.facilities[id];
+      var cap = Game.facStore(id, fa.level), iv = Game.facInterval(id, fa.level);
+      var cost = Game.upgradeCost(id);
+      h += '<div class="card"><div class="row"><div class="icon">' + f.icon + '</div><div class="grow"><h3>' + f.name + ' <span class="tag">Lv ' + fa.level + '</span></h3>';
+      if (id === 'lookout') {
+        if (d.candidate) {
+          var c = CFG.survivors[d.candidate];
+          h += '<div class="sub">Spotted someone: <b>' + c.name + '</b>, ' + CFG.specs[c.spec].name + '. ' + CFG.specs[c.spec].text + '</div>';
+        } else if (d.crew.length >= CFG.crewMax) h += '<div class="sub">The boat is full (' + CFG.crewMax + ' crew).</div>';
+        else if (!Game.lookoutActive()) h += '<div class="sub">Nobody else out there for now.</div>';
+        else h += '<div class="sub">' + f.text + ' Next sighting in about ' + fmtTime(iv - fa.progress) + '.</div><div class="bar"><i style="width:' + (fa.progress / iv * 100).toFixed(1) + '%"></i></div>';
+      } else {
+        var full = fa.stored >= cap;
+        h += '<div class="sub">' + f.text + ' Makes 1 every ' + fmtTime(iv) + '.</div>';
+        h += '<div class="sub">Stored: <b>' + fa.stored + '/' + cap + '</b>' + (full ? ' <span class="tag bad">Full. Collect it!</span>' : ' · next in ' + fmtTime(iv - fa.progress)) + '</div>';
+        h += '<div class="bar"><i style="width:' + (full ? 100 : fa.progress / iv * 100).toFixed(1) + '%"></i></div>';
       }
-      if (on) return row('✅ Equipped', '<button class="buy plain" data-act="equip" data-arg="' + id + ' ">Remove</button>');
-      if (G.spareWeapons(w) > 0) return row('', '<button class="buy" data-act="equip" data-arg="' + id + ' ' + w + '">Equip</button>');
-      // None spare: one row for each defender holding it.
-      Object.keys(S().run.roster).filter(function (o) { return S().run.roster[o].weapon === w; }).forEach(function (o) {
-        row('Used by ' + C.characters[o].name, '<button class="buy swap" data-act="swap" data-arg="' + id + ' ' + o + '">Swap</button>');
+      h += '</div></div><div class="btns">';
+      if (id === 'lookout' && d.candidate) {
+        h += '<button class="btn warm" data-act="recruit"' + (Game.canAfford(CFG.recruitCost) ? '' : ' disabled') + '>Take them in <span class="cost">' + costHtml(CFG.recruitCost) + '</span></button>';
+        h += '<button class="btn ghost" data-act="turnaway">Turn away</button>';
+      } else if (id !== 'lookout') {
+        h += '<button class="btn" data-act="collect" data-id="' + id + '"' + (fa.stored ? '' : ' disabled') + '>Collect ' + (fa.stored || '') + '</button>';
+      }
+      if (cost) h += '<button class="btn ghost" data-act="upgrade" data-id="' + id + '"' + (Game.canAfford(cost) ? '' : ' disabled') + '>Upgrade <span class="cost">' + costHtml(cost) + '</span></button>';
+      else h += '<span class="tag">Max level</span>';
+      h += '</div></div>';
+    });
+    return h;
+  }
+
+  function crewHtml() {
+    var d = Save.data, h = '<h2>Crew ' + d.crew.length + '/' + CFG.crewMax + '</h2>';
+    h += '<p class="note">Survivors heal ' + (CFG.health.restPerHour + (Game.hasMedic() ? CFG.health.medicRestBonus : 0)) + ' health an hour on the boat. Below ' + CFG.health.hurtBelow + ' health they are too hurt to go out.</p>';
+    d.crew.forEach(function (s, i) {
+      var info = CFG.survivors[s.id], sp = CFG.specs[info.spec], hp = Math.floor(s.hp);
+      h += '<div class="card"><div class="row"><div class="icon" style="color:' + info.look + '">●</div><div class="grow"><h3>' + info.name + ' <span class="tag">' + sp.name + '</span>' +
+        (Game.canGo(s) ? '' : ' <span class="tag bad">Hurt</span>') + (s.hungry ? ' <span class="tag bad">Hungry</span>' : '') + (s.thirsty ? ' <span class="tag bad">Thirsty</span>' : '') + '</h3>';
+      h += '<div class="sub">' + sp.text + '</div>';
+      h += '<div class="stats"><span>💪 Strength ' + info.str + '</span><span>🤫 Stealth ' + info.stealth + '</span><span>🍀 Luck ' + info.luck + '</span><span>🎒 ' + Game.bagSlots(s) + ' slots</span></div>';
+      h += '<div class="bar hp' + (hp < CFG.health.hurtBelow ? ' low' : '') + '"><i style="width:' + hp + '%"></i></div><div class="sub">Health ' + hp + '/' + CFG.health.max + '</div>';
+      h += '</div></div>';
+      if (hp < CFG.health.max) h += '<div class="btns"><button class="btn ghost small" data-act="bandage" data-i="' + i + '"' + (d.store.bandage > 0 ? '' : ' disabled') + '>🩹 Use bandage (' + d.store.bandage + ')</button></div>';
+      h += '</div>';
+    });
+    h += '<h2>Settings</h2><div class="card"><div class="sub">Salt &amp; Rust prototype · save version ' + CFG.saveVersion + '</div><div class="btns"><button class="btn red small" data-act="erase">Start a new game</button></div></div>';
+    return h;
+  }
+
+  function benchHtml() {
+    var d = Save.data, h = '<h2>Workbench</h2><p class="note">Turn materials into tools. What you carry on a trip is lost if the trip fails.</p>';
+    CFG.recipes.forEach(function (r) {
+      var it = I[r.makes];
+      h += '<div class="card"><div class="row"><div class="icon">' + it.icon + '</div><div class="grow"><h3>' + it.name + (r.n > 1 ? ' ×' + r.n : '') + ' <span class="tag">have ' + d.store[r.makes] + '</span></h3><div class="sub">' + (it.text || '') + '</div><div class="cost">' + costHtml(r.cost) + '</div></div>' +
+        '<button class="btn warm" data-act="craft" data-id="' + r.id + '"' + (Game.canAfford(r.cost) ? '' : ' disabled') + '>Make</button></div></div>';
+    });
+    h += '<h2>Storage</h2><div class="store">';
+    Object.keys(I).forEach(function (k) { h += '<div><b>' + I[k].icon + '</b>' + I[k].name + ' ' + d.store[k] + '</div>'; });
+    h += '</div>';
+    return h;
+  }
+
+  function sailHtml() {
+    var d = Save.data, isl = AREAS.oldHarbour, h = '';
+    h += hint('sail', '<b>Each trip costs stamina.</b> Harder places cost more but hold better loot. Stamina refills by itself over time.');
+    h += '<h2>🏝️ ' + isl.name + '</h2><p class="note">' + isl.text + ' Searched places fill up again each new day.</p>';
+    isl.areas.forEach(function (id) {
+      var a = AREAS[id], st = Game.areaState(id);
+      var total = a.objects.filter(function (o) { return o.type === 'container' || o.type === 'lockbox'; }).length;
+      var done = Object.keys(st.objs).filter(function (k) { return st.objs[k].searched; }).length;
+      var ok = d.stamina >= a.stamina;
+      h += '<div class="card"><div class="row"><div class="icon">' + (id === 'beach' ? '🛖' : id === 'shop' ? '🏪' : '🏭') + '</div><div class="grow"><h3>' + a.name + ' <span class="stars">' + '★★★★★'.slice(0, a.stars) + '</span></h3>' +
+        '<div class="sub">' + a.text + '</div><div class="stats"><span>⚡ ' + a.stamina + ' stamina</span><span>⏱ ' + Math.round(a.time / 60 * 10) / 10 + ' min until dark</span><span>🔎 ' + done + '/' + total + ' searched today</span></div></div>' +
+        '<button class="btn warm" data-act="prepare" data-id="' + id + '"' + (ok ? '' : ' disabled') + '>Go</button></div></div>';
+    });
+    if (d.stamina < 3) h += '<p class="note">Next stamina point in ' + fmtTime(Game.nextStaminaIn(Date.now())) + '.</p>';
+    return h;
+  }
+
+  // ---------- Prepare a trip ----------
+  var prep = null;
+  function openPrepare(areaId) {
+    var d = Save.data;
+    var first = -1;
+    d.crew.forEach(function (s, i) { if (first < 0 && Game.canGo(s)) first = i; });
+    if (first < 0) { toast('Everyone is too hurt. Let them rest or use bandages.'); return; }
+    var weapon = ['pistol', 'crowbar', 'knife'].filter(function (w) { return d.store[w] > 0; })[0] || null;
+    var tools = [];
+    ['lockpick', 'bandage', 'ammo'].forEach(function (t) {
+      if (tools.length < CFG.scav.toolSlots && d.store[t] > 0 && !(t === 'ammo' && weapon !== 'pistol')) tools.push({ id: t, n: Math.min(d.store[t], I[t].stack) });
+    });
+    while (tools.length < CFG.scav.toolSlots) tools.push(null);
+    prep = { area: areaId, crew: first, weapon: weapon, tools: tools, slot: -1 };
+    fitTools();
+    renderPrepare();
+  }
+  function renderPrepare() {
+    var d = Save.data, a = AREAS[prep.area], h = '<h2>' + a.name + ' <span class="stars">' + '★★★★★'.slice(0, a.stars) + '</span></h2>';
+    h += '<div class="label">Who goes?</div><div class="pick">';
+    d.crew.forEach(function (s, i) {
+      var info = CFG.survivors[s.id];
+      h += '<button data-act="pcrew" data-i="' + i + '" class="' + (prep.crew === i ? 'on' : '') + '"' + (Game.canGo(s) ? '' : ' disabled') + '><b style="color:' + info.look + '">●</b>' + info.name + '<br><small>' + CFG.specs[info.spec].name + ' · ' + Math.floor(s.hp) + '♥</small></button>';
+    });
+    h += '</div>';
+    h += '<div class="label">Weapon</div><div class="pick">';
+    h += '<button data-act="pweapon" data-id="" class="' + (!prep.weapon ? 'on' : '') + '"><b>✊</b>Fists</button>';
+    ['knife', 'crowbar', 'pistol'].forEach(function (w) {
+      h += '<button data-act="pweapon" data-id="' + w + '" class="' + (prep.weapon === w ? 'on' : '') + '"' + (d.store[w] > 0 ? '' : ' disabled') + '><b>' + I[w].icon + '</b>' + I[w].name + '<br><small>have ' + d.store[w] + '</small></button>';
+    });
+    h += '</div>';
+    if (prep.weapon) h += '<p class="note">' + I[prep.weapon].text + '</p>';
+    if (prep.weapon === 'pistol' && !prep.tools.some(function (t) { return t && t.id === 'ammo'; })) h += '<p class="note"><span class="tag bad">No ammo</span> The pistol is useless without ammo in a tool slot.</p>';
+    h += '<div class="label">Tools (' + CFG.scav.toolSlots + ' slots)</div><div class="pick">';
+    prep.tools.forEach(function (t, i) {
+      h += '<button data-act="pslot" data-i="' + i + '" class="' + (prep.slot === i ? 'on' : '') + '"><b>' + (t ? I[t.id].icon : '＋') + '</b>' + (t ? I[t.id].name + ' ×' + t.n : 'Empty') + '</button>';
+    });
+    h += '</div>';
+    if (prep.slot >= 0) {
+      h += '<div class="label">Put in slot ' + (prep.slot + 1) + '</div><div class="pick">';
+      h += '<button data-act="ptool" data-id=""><b>✖</b>Empty</button>';
+      ['lockpick', 'bandage', 'ammo', 'crowbar', 'knife'].forEach(function (t) {
+        var used = prep.tools.reduce(function (n, x, j) { return n + (x && x.id === t && j !== prep.slot ? x.n : 0); }, 0) + (prep.weapon === t ? 1 : 0);
+        var left = d.store[t] - used;
+        h += '<button data-act="ptool" data-id="' + t + '"' + (left > 0 ? '' : ' disabled') + '><b>' + I[t].icon + '</b>' + I[t].name + '<br><small>have ' + Math.max(0, left) + '</small></button>';
       });
-    });
-    return list.length ? h : h + '<p><small>No weapon fits yet.</small></p>';
-  }
-  function pullPopup(all) {
-    // The same prize is shown once with a count, best prizes first.
-    var seen = {}, list = [];
-    all.forEach(function (p) {
-      var key = p.kind + p.id;
-      if (seen[key]) { seen[key].n++; seen[key].isNew = seen[key].isNew || p.isNew; return; }
-      seen[key] = { kind: p.kind, id: p.id, r: p.r, isNew: p.isNew, n: 1 };
-      list.push(seen[key]);
-    });
-    list.sort(function (a, b) { return b.r - a.r; });
-    popup('<h3>You summoned</h3><div class="grid">' + list.map(function (p) {
-      var t = thing(p);
-      return '<div class="tile r' + t.r + '">' + (p.isNew ? '<span class="tag">NEW</span>' : '') + (p.n > 1 ? '<span class="tagl">x' + p.n + '</span>' : '') + t.pic + t.name + '<small>' + t.sub + '</small></div>';
-    }).join('') + '</div>' + ok());
-  }
-  function duration(sec) {
-    var m = Math.floor(sec / 60), h = Math.floor(m / 60);
-    return h ? h + 'h ' + (m % 60) + 'm' : m + ' min';
-  }
-  function welcomeBack(e) {
-    if (e.seconds < C.welcomeBackAfterSeconds || e.gold < 1) return;
-    popup('<div class="big">🏰</div><h3>Welcome back!</h3><p>You were away for ' + duration(e.seconds) + '. Your tower collected</p><h3><i class="g"></i> ' + f(e.gold) + '</h3>' +
-      (e.capped ? '<p><small>The tower can collect for up to ' + C.offlineCapHours + ' hours.</small></p>' : '') + ok('Collect'));
+      h += '</div>';
+    }
+    var s = d.crew[prep.crew];
+    h += '<p class="note">🎒 ' + CFG.survivors[s.id].name + ' can carry ' + Game.bagSlots(s) + ' slots of loot. Costs ⚡ ' + a.stamina + ' stamina. <b>If the trip fails, everything they carry is lost.</b></p>';
+    h += '<div class="btns"><button class="btn warm grow" data-act="go">Start scavenging</button><button class="btn ghost" data-act="close">Cancel</button></div>';
+    modal(h);
   }
 
-  // ---------- Placeholder sounds, made in code ----------
-  var audio = null, lastHit = 0;
-  var NOTES = { hit: [[180, .04]], ko: [[110, .12]], buy: [[520, .05], [780, .07]], pull: [[440, .07], [660, .07], [880, .12]], win: [[523, .09], [659, .09], [784, .16]], lose: [[300, .12], [220, .2]] };
-  function beep(name) {
-    if (!S().settings.sound || !audio || document.hidden) return;
-    if (name === 'hit') { if (performance.now() - lastHit < 90) return; lastHit = performance.now(); }
-    var t = audio.currentTime;
-    NOTES[name].forEach(function (n) {
-      var o = audio.createOscillator(), g = audio.createGain();
-      o.type = 'square';
-      o.frequency.value = n[0] * (name === 'hit' ? 0.9 + Math.random() * 0.2 : 1);
-      g.gain.setValueAtTime(0.04, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + n[1]);
-      o.connect(g); g.connect(audio.destination);
-      o.start(t); o.stop(t + n[1]);
-      t += n[1];
-    });
-  }
-  function wakeAudio() {
-    try {
-      if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
-      if (audio.state === 'suspended') audio.resume();
-    } catch (e) { audio = null; }
+  // ---------- The trip ----------
+  function startTrip() {
+    var d = Save.data;
+    var equip = { weapon: prep.weapon, tools: prep.tools };
+    var trip = Game.startTrip(prep.area, prep.crew, equip);
+    if (!trip) { toast('Cannot start this trip.'); return; }
+    closeModal();
+    $('boat').classList.add('hidden');
+    $('trip').classList.remove('hidden');
+    var info = CFG.survivors[d.crew[prep.crew].id];
+    $('tname').textContent = info.name;
+    $('tarea').textContent = AREAS[prep.area].name;
+    Scav.start(prep.area, prep.crew, equip, { onEnd: tripEnded });
+    if (!d.seenHelp.trip) {
+      Scav.state.paused = true;
+      modal('<h2>How to scavenge</h2><p class="note">👆 <b>Tap</b> anywhere to walk. Doors and ladders are used for you.<br>📦 <b>Tap</b> a cupboard or crate to search it. A yellow dot means not searched yet.<br>🔒 Locks need a <b>lockpick</b> (quiet) or a <b>crowbar</b> (loud).<br>👁️ A yellow <b>?</b> bar means an enemy is noticing you. A red <b>!</b> means you have been seen. Hide, fight or run.<br>⛵ Get back to the <b>EXIT</b> before dark to keep what you found.</p><div class="btns"><button class="btn warm grow" data-act="triphelp">Let\'s go</button></div>');
+    }
   }
 
-  // ---------- What every button does ----------
-  var ACTS = {
-    tab: function (a) { tab = a; $('panel').scrollTop = 0; draw(); },
-    start: function () { if (battle) battle.clock = Infinity; else startDay(); },
-    auto: function () { S().settings.auto = !S().settings.auto; drawControls(); queueAuto(); },
-    speed: function () {
-      var i = C.speeds.indexOf(S().settings.speed);
-      S().settings.speed = C.speeds[(i + 1) % C.speeds.length];
-      drawControls();
-    },
-    upgrade: function (a) { if (G.buyUpgrade(a)) { beep('buy'); draw(); } else toast('Not enough gold yet.'); },
-    character: characterPopup,
-    foe: foePopup,
-    team: function (a) {
-      if (battle) return toast('Wait until the battle is over.');
-      var problem = G.toggleTeam(a);
-      if (problem) return toast(problem);
-      nextPopup(); draw();
-    },
-    pull: function (a) {
-      var p = a.split(' '), got = G.pull(+p[0], p[1], p[2]);
-      if (!got) return toast(p[2] === 'gems' ? 'Not enough Gems. Goals give free Gems.' : 'Not enough Souls. Reset after Day ' + C.reset.firstDay + ' to earn more.');
-      beep('pull'); draw(); pullPopup(got); offerPopup();
-    },
-    best: function () {
-      if (battle) return toast('Wait until the battle is over.');
-      var before = JSON.stringify([S().run.team, S().run.roster]);
-      G.bestTeam(); beep('buy'); draw();
-      toast(before === JSON.stringify([S().run.team, S().run.roster]) ? 'This is already your best team.' : 'Strongest defenders and weapons are ready!');
-    },
-    equip: function (a) { var p = a.split(' '); changeWeapon(p[0], function () { return G.equip(p[0], p[1]); }); },
-    swap: function (a) {
-      var p = a.split(' '), old = S().run.roster[p[0]].weapon;
-      changeWeapon(p[0], function () {
-        if (!G.swapWeapon(p[0], p[1])) return false;
-        var got = S().run.roster[p[1]].weapon, name = C.characters[p[1]].name;
-        toast(got ? name + ' now uses ' + C.weapons[got].name : old ? name + ' cannot use ' + C.weapons[old].name + ', so it is in your bag' : name + ' has no weapon now');
-        return true;
+  function tripEnded(sum) {
+    $('trip').classList.add('hidden');
+    $('boat').classList.remove('hidden');
+    tab = 'boat';
+    render();
+    var h;
+    if (sum.result === 'home') {
+      h = '<h2>' + esc(sum.survivor) + ' is back ⛵</h2>';
+      if (sum.why === 'dark') h += '<p class="note">It got dark, so ' + esc(sum.survivor) + ' headed home.</p>';
+      var found = {}, gear = {};
+      Object.keys(sum.carried).forEach(function (k) {
+        var f = Math.min(sum.carried[k], sum.found[k] || 0);
+        if (f) found[k] = f;
+        if (sum.carried[k] - f) gear[k] = sum.carried[k] - f;
       });
-    },
-    item: function (a) {
-      if (battle) return toast('Wait until the battle is over.');
-      var gifts = [], problem = G.useItem(a, gifts);
-      toast(problem || C.items[a].name + ' used!'); if (!problem) beep('buy'); draw();
-      if (gifts.length) pullPopup(gifts);
-    },
-    choose: function (a) { finishEvent(+a); },
-    shopbuy: function (a) {
-      if (!G.buyStock(+a)) return toast('Not enough gold.');
-      beep('buy');
-      nextPopup(); offerPopup(); shopPopup();
-      draw();
-    },
-    later: function () {
-      modalQueue = modalQueue.filter(function (h) { return h.indexOf('data-act="offer"') < 0; });
-      nextPopup(); draw();
-      toast('No rush. Tap the big button when you are ready.');
-    },
-    leave: function () {
-      var day = S().run.day, end = G.leaveShop();
-      nextPopup();
-      if (!end) return;
-      $('banner').textContent = 'Day ' + day + ' survived';
-      toast('Day ' + day + ' survived  +' + f(end.gold) + ' ' + ICON.gold);
-      if (end.wheel) wheelNews();
-      draw();
-    },
-    offer: function (a) {
-      var gold = G.answerOffer(!!a);
-      nextPopup(); offerPopup(); draw();
-      toast('Sold the other one for ' + ICON.gold + ' ' + f(gold));
-    },
-    spin: function () {
-      if (spinning) return;
-      var r = G.spin();
-      if (!r) return toast('Not enough gold yet.');
-      spinning = true;
-      Save.store(); money();
-      var n = C.wheel.slices.length, from = wheelTurn, stop = 360 - (r.slice + 0.5) * 360 / n;
-      wheelTurn = from - from % 360 + 360 * 4 + stop;
-      var disc = $('disc'), s = C.wheel.slices[r.slice];
-      disc.style.transition = 'transform 2.2s cubic-bezier(.15,.7,.2,1)';
-      disc.style.transform = 'rotate(' + wheelTurn + 'deg)';
-      setTimeout(function () {
-        spinning = false;
-        beep(s.good ? 'win' : 'lose');
-        popup('<div class="big">' + s.icon + '</div><h3>' + s.name + '</h3><p>' + r.results.map(resultText).join('<br>') + '</p>' + ok());
-        offerPopup(); draw();
-      }, 2300);
-    },
-    wheelup: function () { if (spinning) return; if (G.upgradeWheel()) { beep('buy'); draw(); } else toast('Not enough gold yet.'); },
-    claim: function (a) { var n = G.claimGoal(a); if (n) { beep('pull'); toast('+' + n + ' 💎'); draw(); } },
-    boost: function (a) { if (G.buyBoost(a)) { beep('pull'); draw(); } else toast('Not enough Gems. Goals give free Gems.'); },
-    skin: function (a) {
-      var k = C.skins[a];
-      if (S().gems < k.gems) return toast('Not enough Gems. Goals give free Gems.');
-      popup('<img alt="" class="hero" src="' + Sprites.url(k.who, k) + '"><h3>' + k.name + '</h3><p>Yours forever. These Gems do not come back as Souls.</p>' +
-        buy('doskin', a, k.gems, 'gems', 'Buy 💎 ' + k.gems) + '<button class="buy plain" data-act="close">Not now</button>');
-    },
-    doskin: function (a) { if (G.buySkin(a)) beep('pull'); nextPopup(); draw(); },
-    wear: function (a) { G.wearSkin(a); draw(); },
-    reset: function () {
-      if (battle) return toast('Wait until the battle is over.');
-      var p = G.resetPreview();
-      popup('<div class="big">🌙</div><h3>Reset to Day 1?</h3><p>You lose your gold, upgrades, defenders and gear.</p><p>You get back <b>' + f(p.refund) + '</b> 🔮 you spent<br>+ <b>' + f(p.bonus) + '</b> 🔮 bonus</p>' +
-        (p.bonus ? '' : '<p><small>No bonus yet. It starts after you survive Day ' + C.reset.firstDay + '.</small></p>') +
-        '<button class="buy danger" data-act="doreset">Reset now</button><button class="buy plain" data-act="close">Not yet</button>');
-    },
-    doreset: function () {
-      var p = G.reset();
-      S().settings.auto = false;
-      Save.store();
-      tab = 'summon';
-      $('banner').textContent = 'A new dungeon!';
-      nextPopup(); draw(); beep('pull');
-      toast('You have ' + f(S().souls) + ' Souls. Build a new team!');
-      return p;
-    },
-    settings: function () {
-      popup('<h3>Settings</h3><button class="buy plain" data-act="sound">Sound: ' + (S().settings.sound ? 'on' : 'off') + '</button>' +
-        '<button class="buy danger" data-act="erase">Erase my save</button><p><small>Best day: ' + S().meta.bestDay + ' · Resets: ' + S().meta.resets + '</small></p>' + ok('Close'));
-    },
-    sound: function () { S().settings.sound = !S().settings.sound; nextPopup(); ACTS.settings(); },
-    erase: function () {
-      nextPopup();
-      popup('<h3>Erase everything?</h3><p>All progress is lost for good, including Souls. This cannot be undone.</p>' +
-        '<button class="buy danger" data-act="doerase">Yes, erase it all</button><button class="buy plain" data-act="close">Keep my save</button>');
-    },
-    doerase: function () { Save.erase(); location.reload(); },
-    close: function () { nextPopup(); draw(); }
-  };
+      h += '<div class="label">Found</div><div class="card">' + itemsHtml(found) + '</div>';
+      if (Object.keys(gear).length) h += '<div class="label">Gear brought back</div><div class="card">' + itemsHtml(gear) + '</div>';
+      h += '<p class="note">Health ' + sum.hp + '/' + CFG.health.max + '. Everything is now in the boat\'s storage.</p>';
+    } else {
+      h = '<h2>' + esc(sum.survivor) + ' did not make it out</h2><p class="note">Beaten by the ' + esc(sum.why.toLowerCase()) + '. Other survivors dragged ' + esc(sum.survivor) + ' back to the boat badly hurt. Everything they carried is lost:</p><div class="card">' + itemsHtml(sum.lost) + '</div>';
+    }
+    h += '<div class="btns"><button class="btn warm grow" data-act="close">Back to the boat</button></div>';
+    modal(h);
+  }
 
-  function onClick(e) {
-    var b = e.target.closest('[data-act]');
-    if (!b) return;
-    wakeAudio();
-    ACTS[b.dataset.act](b.dataset.arg);
-    Save.store();
+  function scavHud(S) {
+    var h = '<div class="tline"><span class="slot eq" title="Weapon">' + (S.inv.weapon ? I[S.inv.weapon].icon : '✊') + '</span>';
+    S.inv.tools.forEach(function (t) { h += '<span class="slot eq' + (t ? '' : ' empty') + '">' + (t ? I[t.id].icon + '<i>' + t.n + '</i>' : '') + '</span>'; });
+    var band = 0;
+    S.inv.tools.concat(S.inv.bag).forEach(function (sl) { if (sl && sl.id === 'bandage') band += sl.n; });
+    h += '<span class="sp"></span><button class="btn small ghost" data-act="tbandage"' + (band ? '' : ' disabled') + '>🩹 ' + band + '</button>';
+    h += '<button id="tleave" class="btn small warm" data-act="tleave" disabled>⛵ Leave</button></div>';
+    h += '<div class="tline"><small>🎒 ' + S.inv.bag.length + '/' + S.bagMax + '</small></div><div class="slots">';
+    for (var i = 0; i < S.bagMax; i++) {
+      var sl = S.inv.bag[i];
+      h += '<button class="slot' + (sl ? '' : ' empty') + '" data-act="tbag" data-i="' + i + '">' + (sl ? I[sl.id].icon + (sl.n > 1 ? '<i>' + sl.n + '</i>' : '') : '') + '</button>';
+    }
+    h += '</div>';
+    $('tbar').innerHTML = h;
+    scavTick(S, false);
+  }
+  function scavTick(S, nearExit) {
+    var t = Math.ceil(S.time), el = $('ttime');
+    el.textContent = '🌙 ' + Math.floor(t / 60) + ':' + ('0' + t % 60).slice(-2);
+    el.classList.toggle('warn', S.time <= CFG.scav.warnSeconds);
+    var hp = Math.max(0, Math.round(S.p.hp));
+    $('thp').style.width = hp + '%';
+    $('thp').style.background = hp < 30 ? '#d9534f' : '#79b26f';
+    $('thpt').textContent = '♥ ' + hp;
+    var lv = $('tleave');
+    if (lv) lv.disabled = !nearExit;
+  }
+
+  function lockChoice(name, hasPick, hasBar, cb) {
+    var h = '<h2>🔒 ' + esc(name) + '</h2><p class="note">It is locked.</p><div class="btns">';
+    h += '<button class="btn warm" data-act="lock" data-id="pick"' + (hasPick ? '' : ' disabled') + '>🗝️ Lockpick<br><small>quiet, may break</small></button>';
+    h += '<button class="btn" data-act="lock" data-id="pry"' + (hasBar ? '' : ' disabled') + '>🔧 Crowbar<br><small>loud</small></button>';
+    h += '<button class="btn ghost" data-act="lock" data-id="">Leave it</button></div>';
+    if (!hasPick && !hasBar) h += '<p class="note">You need a lockpick or a crowbar. Make them at the workbench, or find them.</p>';
+    lockCb = cb;
+    modal(h);
+  }
+  var lockCb = null;
+
+  var lootCtx = null;
+  function loot(o, S, handlers) {
+    lootCtx = { o: o, S: S, h: handlers };
+    renderLoot();
+  }
+  function renderLoot() {
+    var o = lootCtx.o, S = lootCtx.S, items = o.items || {};
+    var ks = Object.keys(items).filter(function (k) { return items[k] > 0; });
+    var h = '<h2>📦 ' + esc(o.def.name) + '</h2>';
+    h += ks.length ? '<p class="note">Tap to take.</p>' : '<p class="note">Empty.</p>';
+    h += '<div class="pick">';
+    ks.forEach(function (k) { h += '<button data-act="ltake" data-id="' + k + '"><b>' + I[k].icon + '</b>' + I[k].name + ' ×' + items[k] + '</button>'; });
+    h += '</div><div class="label">🎒 Backpack ' + S.inv.bag.length + '/' + S.bagMax + ' · tap to leave it here</div><div class="pick">';
+    S.inv.bag.forEach(function (sl, i) { h += '<button data-act="ldrop" data-i="' + i + '"><b>' + I[sl.id].icon + '</b>' + I[sl.id].name + ' ×' + sl.n + '</button>'; });
+    if (!S.inv.bag.length) h += '<span class="sub">Empty</span>';
+    h += '</div><div class="btns">' + (ks.length ? '<button class="btn warm grow" data-act="ltakeall">Take all</button>' : '') + '<button class="btn ghost grow" data-act="lclose">Done</button></div>';
+    modal(h);
+  }
+
+  // ---------- Away and day events ----------
+  function showEvents(evs, away) {
+    var parts = [];
+    evs.forEach(function (e) {
+      if (e.type === 'day') {
+        var r = e.report;
+        var msg = '🌙 ' + (e.days > 1 ? e.days + ' days passed.' : 'A new day.') + ' ';
+        if (r.hungry || r.thirsty) msg += 'There was not enough' + (r.hungry ? ' food' : '') + (r.hungry && r.thirsty ? ' or' : '') + (r.thirsty ? ' water' : '') + '. Some of the crew lost health.';
+        else msg += 'Everyone ate and drank.';
+        msg += ' The island\'s buildings have new things to find.';
+        parts.push(msg);
+      }
+      if (e.type === 'lookout') parts.push('🔭 The lookout spotted ' + CFG.survivors[e.id].name + ' on a rooftop. They want to join.');
+    });
+    if (away) parts.unshift(away);
+    if (!parts.length) return;
+    modal('<h2>Welcome back</h2>' + parts.map(function (p) { return '<p class="note">' + p + '</p>'; }).join('') + '<div class="btns"><button class="btn warm grow" data-act="close">OK</button></div>');
+  }
+
+  // ---------- Clicks ----------
+  function onClick(ev) {
+    var b = ev.target.closest('[data-act],[data-tab]');
+    if (!b || b.disabled) return;
+    var t = b.getAttribute('data-tab');
+    if (t) { tab = t; render(); $('view').scrollTop = 0; return; }
+    var act = b.getAttribute('data-act'), id = b.getAttribute('data-id'), i = +b.getAttribute('data-i');
+    var d = Save.data;
+    switch (act) {
+      case 'okhelp': d.seenHelp[id] = true; Save.write(); render(); break;
+      case 'collect': var got = Game.collect(id); if (got) toast('Collected ' + itemsHtml(got).replace(/<[^>]+>/g, '')); render(); break;
+      case 'upgrade': if (Game.upgrade(id)) toast(CFG.facilities[id].name + ' upgraded'); render(); break;
+      case 'craft': if (Game.craft(id)) toast('Made ' + I[CFG.recipes.filter(function (r) { return r.id === id; })[0].makes].name); render(); break;
+      case 'recruit': if (Game.recruit()) toast('A new survivor joined the crew'); render(); break;
+      case 'turnaway': Game.turnAway(); render(); break;
+      case 'bandage': if (Game.useBandageOnBoat(i)) toast('Bandaged'); render(); break;
+      case 'prepare': openPrepare(id); break;
+      case 'pcrew': prep.crew = i; renderPrepare(); break;
+      case 'pweapon':
+        prep.weapon = id || null;
+        prep.tools = prep.tools.map(function (x) { return x; });
+        fitTools(); renderPrepare(); break;
+      case 'pslot': prep.slot = prep.slot === i ? -1 : i; renderPrepare(); break;
+      case 'ptool':
+        if (!id) prep.tools[prep.slot] = null;
+        else {
+          var used = prep.tools.reduce(function (n, x, j) { return n + (x && x.id === id && j !== prep.slot ? x.n : 0); }, 0) + (prep.weapon === id ? 1 : 0);
+          prep.tools[prep.slot] = { id: id, n: Math.min(I[id].stack, d.store[id] - used) };
+        }
+        prep.slot = -1; renderPrepare(); break;
+      case 'go': startTrip(); break;
+      case 'close': closeModal(); render(); break;
+      case 'triphelp': d.seenHelp.trip = true; Save.write(); closeModal(); if (Scav.state) Scav.state.paused = false; break;
+      case 'lock': var cb = lockCb; lockCb = null; closeModal(); if (cb) cb(id || null); break;
+      case 'ltake': lootCtx.h.take(id); renderLoot(); break;
+      case 'ltakeall': Object.keys(lootCtx.o.items || {}).forEach(function (k) { lootCtx.h.take(k); }); renderLoot(); break;
+      case 'ldrop': lootCtx.h.drop(i); renderLoot(); break;
+      case 'lclose': var h = lootCtx.h; lootCtx = null; closeModal(); h.close(); break;
+      case 'tbandage': Scav.useBandage(); break;
+      case 'tleave': Scav.leave(); break;
+      case 'tbag': Scav.equipFromBag(i); break;
+      case 'erase':
+        modal('<h2>Start a new game?</h2><p class="note">This deletes your boat, crew and everything in storage. It cannot be undone.</p><div class="btns"><button class="btn red grow" data-act="erase2">Yes, delete everything</button><button class="btn ghost" data-act="close">Keep playing</button></div>');
+        break;
+      case 'erase2': Save.erase(); Game.update(Date.now()); closeModal(); tab = 'boat'; render(); toast('A new game has started'); break;
+    }
+  }
+  // Keeps the tools within what is in storage after the weapon changes.
+  function fitTools() {
+    var d = Save.data;
+    prep.tools = prep.tools.map(function (t) {
+      if (!t) return t;
+      var other = (prep.weapon === t.id ? 1 : 0);
+      var n = Math.min(t.n, d.store[t.id] - other);
+      return n > 0 ? { id: t.id, n: n } : null;
+    });
+    // A pistol needs ammo: put some in a tool slot if there is any
+    if (prep.weapon === 'pistol' && d.store.ammo > 0 && !prep.tools.some(function (t) { return t && t.id === 'ammo'; })) {
+      var free = prep.tools.indexOf(null);
+      if (free < 0) free = prep.tools.length - 1;
+      prep.tools[free] = { id: 'ammo', n: Math.min(I.ammo.stack, d.store.ammo) };
+    }
   }
 
   // ---------- Start ----------
-  function start() {
-    var loaded = Save.load(Date.now());
-    G.attach(loaded.state);
+  var pending = [];
+  function init() {
+    var now = Date.now();
+    var res = Save.load(now);
+    var away = null;
+    if (Save.data.trip) {
+      Game.recoverTrip();
+      away = 'Your last trip was cut short when the game closed. The survivor came back with their gear but no loot.';
+    }
+    var before = {}, stamBefore = Save.data.stamina;
+    Object.keys(CFG.facilities).forEach(function (k) { before[k] = Save.data.facilities[k].stored; });
+    var gone = now - Save.data.lastSeen;
+    var evs = Game.update(now);
+    Save.write();
+    if (!res.isNew && gone > 60000) {
+      var made = [];
+      Object.keys(CFG.facilities).forEach(function (k) {
+        var n = Save.data.facilities[k].stored - before[k];
+        if (n > 0) made.push(CFG.facilities[k].icon + ' ' + CFG.facilities[k].name + ' +' + n);
+      });
+      var st = Save.data.stamina - stamBefore;
+      if (st > 0) made.push('⚡ Stamina +' + st);
+      if (made.length) {
+        away = (away ? away + ' ' : '') + 'You were away for ' + fmtTime(Math.min(gone, CFG.maxAwayHours * 3600000)) + (gone > CFG.maxAwayHours * 3600000 ? ' (the most that counts)' : '') + '. While you were gone: ' + made.join(', ') + '.';
+      }
+    }
     document.addEventListener('click', onClick);
-    if (loaded.problem) popup('<h3>About your save</h3><p>' + loaded.problem + '</p>' + ok());
-    else Save.backup();
-    var e = G.tick(Date.now());
-    draw();
-    offerPopup();
-    welcomeBack(e);
-    if (!S().meta.wins) popup(img('gloop', 'hero') + '<h3>Welcome, Dungeon Master!</h3><p>Heroes want your tower. Your defenders fight by themselves.</p><p>Spend gold on upgrades and Souls on new defenders. When you get stuck, reset: all spent Souls come back.</p>' + ok('Not today, heroes!'));
-    queueAuto();
-    setInterval(function () { if (!document.hidden) { welcomeBack(G.tick(Date.now())); money(); } }, 250);
-    setInterval(Save.store, 5000);
-    document.addEventListener('visibilitychange', function () {
-      if (document.hidden) { G.tick(Date.now()); Save.store(); }
-      else { welcomeBack(G.tick(Date.now())); money(); }
-    });
-    window.addEventListener('pagehide', function () { Save.store(); });
+    render();
+    showEvents(evs, away);
+    setInterval(function () {
+      var e = Game.update(Date.now());
+      if (e.length) pending = pending.concat(e);
+      if (pending.length && !Scav.state && $('modal').classList.contains('hidden')) { showEvents(pending); pending = []; }
+      if (!Scav.state && $('modal').classList.contains('hidden')) render();
+      else renderRes();
+    }, 1000);
+    setInterval(function () { Save.write(); }, 10000);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) Save.write(); });
   }
 
-  return { start: start, draw: draw, popup: popup, toast: toast };
+  return { init: init, toast: toast, scavHud: scavHud, scavTick: scavTick, lockChoice: lockChoice, loot: loot, render: render };
 })();
-UI.start();
+
+window.addEventListener('load', UI.init);
