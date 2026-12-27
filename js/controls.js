@@ -19,6 +19,9 @@ var Controls = (function () {
     return { x: Math.max(-1, Math.min(1, x)), y: Math.max(-1, Math.min(1, y)) };
   }
 
+  var runHeld = false;
+  function run() { return !!(keys.shift || runHeld); }
+
   function setTouch(on) {
     document.body.classList.toggle('touch', on);
     if (Scav.state) Scav.relayout();
@@ -66,7 +69,7 @@ var Controls = (function () {
   function init() {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', function () { keys = {}; if (Scav.state) Scav.useUp(); });
+    window.addEventListener('blur', function () { keys = {}; runHeld = false; if (Scav.state) Scav.useUp(); });
 
     var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     setTouch(!!coarse);
@@ -88,6 +91,9 @@ var Controls = (function () {
     pad.addEventListener('pointerup', stickEnd);
     pad.addEventListener('pointercancel', stickEnd);
 
+    var rb = $('brun');
+    rb.addEventListener('pointerdown', function (ev) { ev.preventDefault(); runHeld = true; rb.classList.add('on'); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { rb.addEventListener(t, function () { runHeld = false; rb.classList.remove('on'); }); });
     var use = $('buse'), it = $('bint');
     use.addEventListener('pointerdown', function (ev) { ev.preventDefault(); Scav.useDown(); });
     use.addEventListener('pointerup', function () { Scav.useUp(); });
@@ -121,5 +127,5 @@ var Controls = (function () {
     } catch (e) {}
   }
 
-  return { init: init, axis: axis, fullscreen: fullscreen };
+  return { init: init, axis: axis, run: run, fullscreen: fullscreen };
 })();

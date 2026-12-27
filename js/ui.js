@@ -233,13 +233,13 @@ var UI = (function () {
     $('tname').textContent = info.name;
     $('tarea').textContent = AREAS[prep.area].name;
     Scav.start(prep.area, prep.crew, equip, { onEnd: tripEnded });
-    if (!d.seenHelp.trip2) {
+    if (!d.seenHelp.trip3) {
       Scav.state.paused = true;
       modal('<h2>How to scavenge</h2><p class="note">' +
         (document.body.classList.contains('touch')
-          ? '🕹️ Use the <b>joystick</b> on the left to walk. Push it up or down at a ladder to climb.<br>✋ <b>Interact</b> searches, opens, hides and leaves. It shows what it will do.<br>👊 <b>Use</b> uses the item picked in the bar at the bottom: hit with your weapon, or use a tool. Hold it to keep attacking.<br>'
-          : '⌨️ <b>WASD</b> or the arrow keys to walk. <b>W</b> and <b>S</b> climb ladders.<br>🖱️ <b>Right-click</b> or <b>E</b> to interact: search, open, hide, leave.<br>🖱️ <b>Left-click</b> or <b>Space</b> to use the picked item: hit with your weapon, or use a tool. Hold to keep attacking.<br>🔢 <b>1–3</b> pick an item, <b>H</b> bandage, <b>B</b> backpack.<br>') +
-        '🔒 Locks need a <b>lockpick</b> (quiet) or a <b>crowbar</b> (loud).<br>🔪 Hit an enemy who has not seen you for a <b>sneak attack</b>.<br>👁️ A yellow <b>?</b> bar means an enemy is noticing you. A red <b>!</b> means you have been seen. Hide, fight or run.<br>⛵ Get back to the <b>EXIT</b> before dark to keep what you found.</p><div class="btns"><button class="btn warm grow" data-act="triphelp">Let\'s go</button></div>');
+          ? '🕹️ Use the <b>joystick</b> on the left to walk. Push it up or down at a ladder to climb. Hold <b>Run</b> to run.<br>✋ <b>Interact</b> searches, opens, hides and leaves. It shows what it will do.<br>👊 <b>Use</b> uses the item picked in the bar at the bottom: hit with your weapon, or use a tool. Hold it to keep attacking.<br>'
+          : '⌨️ <b>WASD</b> or the arrow keys to walk. <b>W</b> and <b>S</b> climb ladders. Hold <b>Shift</b> to run.<br>🖱️ <b>Right-click</b> or <b>E</b> to interact: search, open, hide, leave.<br>🖱️ <b>Left-click</b> or <b>Space</b> to use the picked item: hit with your weapon, or use a tool. Hold to keep attacking.<br>🔢 <b>1–3</b> pick an item, <b>H</b> bandage, <b>B</b> backpack.<br>') +
+        '🚪 Doors start closed. Interact to open or close them.<br>🔒 Locks need a <b>lockpick</b> (quiet, can break, more often on harder locks) or a <b>crowbar</b> (loud).<br>🏃 <b>Running</b> is fast but tiring, and loud: anyone nearby hears it.<br>🎒 Heavy loot slows you down. Check the <b>kg</b> in the item bar.<br>🔪 Hit an enemy who has not seen you for a <b>sneak attack</b>.<br>👁️ A yellow <b>?</b> bar means an enemy is noticing you. A red <b>!</b> means you have been seen. Hide, fight or run.<br>⛵ Get back to the <b>EXIT</b> before dark to keep what you found.</p><div class="btns"><button class="btn warm grow" data-act="triphelp">Let\'s go</button></div>');
     }
   }
 
@@ -278,7 +278,8 @@ var UI = (function () {
     var band = 0;
     S.inv.tools.concat(S.inv.bag).forEach(function (sl) { if (sl && sl.id === 'bandage') band += sl.n; });
     h += '<span class="sep"></span><button class="btn small ghost" data-act="tbandage"' + (band ? '' : ' disabled') + '>🩹 ' + band + '</button>';
-    h += '<button class="btn small ghost" data-act="tpack">🎒 ' + S.inv.bag.length + '/' + S.bagMax + '</button></div>';
+    var kg = Scav.carriedKg(), lim = Scav.carryLimit();
+    h += '<button class="btn small ghost' + (kg > lim * CFG.scav.slowFrom ? ' heavy' : '') + '" data-act="tpack">🎒 ' + S.inv.bag.length + '/' + S.bagMax + '<br><small>' + kg + '/' + lim + ' kg</small></button></div>';
     $('tbar').innerHTML = h;
     var useIcon = '✊';
     if (sel > 0 && S.inv.tools[sel - 1]) useIcon = I[S.inv.tools[sel - 1].id].icon;
@@ -294,6 +295,9 @@ var UI = (function () {
     $('thp').style.width = hp + '%';
     $('thp').style.background = hp < 30 ? '#d9534f' : '#79b26f';
     $('thpt').textContent = '♥ ' + hp;
+    var re = Math.max(0, S.p.runE / CFG.scav.runMax);
+    $('trun').style.width = Math.round(re * 100) + '%';
+    $('trun').parentNode.classList.toggle('low', S.p.runE < CFG.scav.runMinToStart);
     var lbl = S.near ? S.near.label : 'Interact';
     if ($('bintl').textContent !== lbl) $('bintl').textContent = lbl;
     $('bint').classList.toggle('off', !S.near);
@@ -330,10 +334,10 @@ var UI = (function () {
     if (b) b.click();
   }
 
-  function lockChoice(name, hasPick, hasBar, cb) {
-    var h = '<h2>🔒 ' + esc(name) + '</h2><p class="note">It is locked.</p><div class="btns">';
-    h += '<button class="btn warm" data-act="lock" data-id="pick"' + (hasPick ? '' : ' disabled') + '>🗝️ Lockpick<br><small>quiet, may break</small></button>';
-    h += '<button class="btn" data-act="lock" data-id="pry"' + (hasBar ? '' : ' disabled') + '>🔧 Crowbar<br><small>loud</small></button>';
+  function lockChoice(name, hasPick, hasBar, lock, cb) {
+    var h = '<h2>🔒 ' + esc(name) + '</h2><p class="note">' + lock.name + '.</p><div class="btns">';
+    h += '<button class="btn warm" data-act="lock" data-id="pick"' + (hasPick ? '' : ' disabled') + '>🗝️ Lockpick<br><small>quiet, ' + lock.pickSeconds + 's, ' + Math.round(lock.breakChance * 100) + '% chance to break</small></button>';
+    h += '<button class="btn" data-act="lock" data-id="pry"' + (hasBar ? '' : ' disabled') + '>🔧 Crowbar<br><small>loud, ' + lock.prySeconds + 's</small></button>';
     h += '<button class="btn ghost" data-act="lock" data-id="">Leave it</button></div>';
     if (!hasPick && !hasBar) h += '<p class="note">You need a lockpick or a crowbar. Make them at the workbench, or find them.</p>';
     lockCb = cb;
@@ -352,8 +356,9 @@ var UI = (function () {
     var h = '<h2>📦 ' + esc(o.def.name) + '</h2>';
     h += ks.length ? '<p class="note">Tap to take.</p>' : '<p class="note">Empty.</p>';
     h += '<div class="pick">';
-    ks.forEach(function (k) { h += '<button data-act="ltake" data-id="' + k + '"><b>' + I[k].icon + '</b>' + I[k].name + ' ×' + items[k] + '</button>'; });
-    h += '</div><div class="label">🎒 Backpack ' + S.inv.bag.length + '/' + S.bagMax + ' · tap to leave it here</div><div class="pick">';
+    ks.forEach(function (k) { h += '<button data-act="ltake" data-id="' + k + '"><b>' + I[k].icon + '</b>' + I[k].name + ' ×' + items[k] + '<br><small>' + I[k].kg + ' kg each</small></button>'; });
+    var kg = Scav.carriedKg(), lim = Scav.carryLimit();
+    h += '</div><div class="label">🎒 Backpack ' + S.inv.bag.length + '/' + S.bagMax + ' · ' + kg + '/' + lim + ' kg' + (kg > lim ? ' · too heavy, very slow' : kg > lim * CFG.scav.slowFrom ? ' · heavy, slower' : '') + ' · tap to leave it here</div><div class="pick">';
     S.inv.bag.forEach(function (sl, i) { h += '<button data-act="ldrop" data-i="' + i + '"><b>' + I[sl.id].icon + '</b>' + I[sl.id].name + ' ×' + sl.n + '</button>'; });
     if (!S.inv.bag.length) h += '<span class="sub">Empty</span>';
     h += '</div><div class="btns">' + (ks.length ? '<button class="btn warm grow" data-act="ltakeall">Take all</button>' : '') + '<button class="btn ghost grow" data-act="lclose">Done</button></div>';
@@ -411,7 +416,7 @@ var UI = (function () {
         prep.slot = -1; renderPrepare(); break;
       case 'go': startTrip(); break;
       case 'close': closeModal(); render(); break;
-      case 'triphelp': d.seenHelp.trip2 = true; Save.write(); closeModal(); if (Scav.state) Scav.state.paused = false; break;
+      case 'triphelp': d.seenHelp.trip3 = true; Save.write(); closeModal(); if (Scav.state) Scav.state.paused = false; break;
       case 'lock': var cb = lockCb; lockCb = null; closeModal(); if (cb) cb(id || null); break;
       case 'ltake': lootCtx.h.take(id); renderLoot(); break;
       case 'ltakeall': Object.keys(lootCtx.o.items || {}).forEach(function (k) { lootCtx.h.take(k); }); renderLoot(); break;

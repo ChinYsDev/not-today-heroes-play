@@ -122,3 +122,13 @@ body.touch .kb { display: none; }
   #buse { width: 76px; height: 76px; }
   #bint { width: 62px; height: 62px; }
 }
+
+.runbar { width: 80px; height: 12px; background: #2a2e33; border-radius: 6px; overflow: hidden; position: relative; flex: none; }
+.runbar i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: #e9c46a; }
+.runbar span { position: absolute; left: 3px; top: -2px; font-size: 10px; }
+.runbar.low i { background: #b07a3a; }
+#brun { width: 56px; height: 56px; left: 0; bottom: 0; }
+#brun.on { background: rgba(211,155,85,0.85); }
+@media (max-width: 700px) { #brun { width: 50px; height: 50px; } .runbar { width: 56px; } }
+.hot .btn.small small { font-size: 10px; font-weight: 600; color: #a89f8c; }
+.hot .btn.heavy small { color: #f0b37a; }

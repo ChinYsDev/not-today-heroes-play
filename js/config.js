@@ -55,18 +55,18 @@ var CFG = {
   // ---- Items ----
   // kind: res = resource, weapon, tool, heal, ammo. stack = how many fit in one backpack slot
   items: {
-    water:    { name: 'Water',    icon: '💧', kind: 'res',    stack: 5 },
-    food:     { name: 'Food',     icon: '🥫', kind: 'res',    stack: 5 },
-    wood:     { name: 'Wood',     icon: '🪵', kind: 'res',    stack: 5 },
-    scrap:    { name: 'Scrap',    icon: '🔩', kind: 'res',    stack: 5 },
-    cloth:    { name: 'Cloth',    icon: '🧵', kind: 'res',    stack: 5 },
-    parts:    { name: 'Parts',    icon: '⚙️', kind: 'res',    stack: 5 },
-    lockpick: { name: 'Lockpick', icon: '🗝️', kind: 'tool',   stack: 5, text: 'Opens a lock quietly. May break.' },
-    bandage:  { name: 'Bandage',  icon: '🩹', kind: 'heal',   stack: 5, text: 'Heals 35 health.' },
-    ammo:     { name: 'Ammo',     icon: '🔸', kind: 'ammo',   stack: 10, text: 'For the pistol.' },
-    knife:    { name: 'Knife',    icon: '🔪', kind: 'weapon', stack: 1, text: 'Quiet. Triple damage on an enemy who has not seen you.' },
-    crowbar:  { name: 'Crowbar',  icon: '🔧', kind: 'weapon', stack: 1, text: 'Pries locks open, loudly. A heavy weapon.' },
-    pistol:   { name: 'Pistol',   icon: '🔫', kind: 'weapon', stack: 1, text: 'Hits anywhere in the room. Very loud. Uses ammo.' }
+    water:    { name: 'Water',    icon: '💧', kind: 'res',    stack: 5, kg: 1 },
+    food:     { name: 'Food',     icon: '🥫', kind: 'res',    stack: 5, kg: 1 },
+    wood:     { name: 'Wood',     icon: '🪵', kind: 'res',    stack: 5, kg: 2 },
+    scrap:    { name: 'Scrap',    icon: '🔩', kind: 'res',    stack: 5, kg: 1.5 },
+    cloth:    { name: 'Cloth',    icon: '🧵', kind: 'res',    stack: 5, kg: 0.5 },
+    parts:    { name: 'Parts',    icon: '⚙️', kind: 'res',    stack: 5, kg: 1 },
+    lockpick: { name: 'Lockpick', icon: '🗝️', kind: 'tool',   stack: 5, kg: 0.1, text: 'Opens a lock quietly. May break.' },
+    bandage:  { name: 'Bandage',  icon: '🩹', kind: 'heal',   stack: 5, kg: 0.2, text: 'Heals 35 health.' },
+    ammo:     { name: 'Ammo',     icon: '🔸', kind: 'ammo',   stack: 10, kg: 0.05, text: 'For the pistol.' },
+    knife:    { name: 'Knife',    icon: '🔪', kind: 'weapon', stack: 1, kg: 0.5, text: 'Quiet. Triple damage on an enemy who has not seen you.' },
+    crowbar:  { name: 'Crowbar',  icon: '🔧', kind: 'weapon', stack: 1, kg: 2.5, text: 'Pries locks open, loudly. A heavy weapon.' },
+    pistol:   { name: 'Pistol',   icon: '🔫', kind: 'weapon', stack: 1, kg: 1, text: 'Hits anywhere in the room. Very loud. Uses ammo.' }
   },
 
   // ---- Weapons. noise: 0 quiet, 1 loud, 2 very loud. range in building units ----
@@ -115,9 +115,29 @@ var CFG = {
     detectBase: 1.3,         // seconds an enemy needs to notice you, at stealth 1
     detectPerStealth: 0.3,   // extra seconds per stealth point above 1
     loseTrackSeconds: 4,
-    lockpickSeconds: 3,
-    lockpickBreak: 0.3,
-    crowbarSeconds: 2,
+    // Locks: a lockpick is kept after each use, but can break. Harder locks take longer and break picks more often.
+    locks: {
+      1: { name: 'Simple lock', pickSeconds: 2,   breakChance: 0.1,  prySeconds: 1.5 },
+      2: { name: 'Sturdy lock', pickSeconds: 3,   breakChance: 0.25, prySeconds: 2 },
+      3: { name: 'Heavy lock',  pickSeconds: 4.5, breakChance: 0.45, prySeconds: 3 }
+    },
+    // Weight: what a survivor can carry before slowing down
+    carryKg: 8,              // plus carryPerStrength for each strength point
+    carryPerStrength: 2,
+    slowFrom: 0.5,           // no slowdown until this share of the limit
+    slowestSpeed: 0.55,      // speed at the limit
+    overloadSpeed: 0.4,      // speed above the limit (and no running)
+    // Running: faster, but tiring and loud
+    runSpeed: 1.75,          // times walking speed
+    runMax: 100,
+    runDrain: 24,            // per second, more when carrying a lot
+    runRegen: 16,            // per second, after a short rest
+    runRegenDelay: 0.8,
+    runMinToStart: 15,
+    runNoiseEvery: 0.45,     // seconds between footstep noises
+    runNoiseRange: 30,       // units on the same floor
+    runNoiseRangeOtherFloor: 12,
+    doorSeconds: 0.35,       // to open or close a door
     noiseRangeOtherFloor: 35,
     luckExtraRoll: 0.08,     // chance per luck point of one extra loot roll
     // Camera zoom

@@ -13,11 +13,11 @@ var Scav = (function () {
     S = {
       areaId: areaId, a: a, st: st, s: s, info: info, spec: spec,
       time: a.time, warned: false, paused: false, over: false,
-      p: { f: 0, x: a.objects[0].x + 4, hp: s.hp, hidden: false, climb: null, action: null, cd: 0, face: 1, hurtT: 0, swingT: 0, walkT: 0 },
+      p: { f: 0, x: a.objects[0].x + 4, hp: s.hp, hidden: false, climb: null, action: null, cd: 0, face: 1, hurtT: 0, swingT: 0, walkT: 0, runE: CFG.scav.runMax, running: false, restT: 0, stepT: 0 },
       sel: 0, useHeld: false, near: null,
       inv: { weapon: equip.weapon || null, tools: equip.tools.map(function (t) { return t && t.n > 0 ? { id: t.id, n: t.n } : null; }), bag: [] },
       bagMax: Game.bagSlots(s),
-      doors: a.doors.map(function (dr, i) { return { f: dr.f, x: dr.x, locked: !!dr.lock && st.open.indexOf('door' + i) < 0 }; }),
+      doors: a.doors.map(function (dr, i) { var lv = dr.lock === true ? 2 : (dr.lock || 0); return { f: dr.f, x: dr.x, lock: lv, locked: !!lv && st.open.indexOf('door' + i) < 0, open: false }; }),
       objs: {}, enemies: [], seen: {}, fog: {}, fx: [], rings: [], shake: 0, log: { found: {} }
     };
     while (S.inv.tools.length < CFG.scav.toolSlots) S.inv.tools.push(null);
@@ -151,6 +151,27 @@ var Scav = (function () {
     S.inv.tools.concat(S.inv.bag).forEach(function (sl) { if (sl && sl.n > 0) c[sl.id] = (c[sl.id] || 0) + sl.n; });
     return c;
   }
+  // ---------- Weight ----------
+  function carriedKg() {
+    var c = carried(), kg = 0;
+    Object.keys(c).forEach(function (k) { kg += (CFG.items[k].kg || 0) * c[k]; });
+    return Math.round(kg * 10) / 10;
+  }
+  function carryLimit() {
+    return CFG.scav.carryKg + CFG.scav.carryPerStrength * S.info.str + (S.spec.bagBonus || 0) * 2;
+  }
+  // How fast the survivor moves with what they carry: 1 is full speed.
+  function loadSpeed() {
+    var r = carriedKg() / carryLimit(), sc = CFG.scav;
+    if (r > 1) return sc.overloadSpeed;
+    if (r <= sc.slowFrom) return 1;
+    return 1 - (r - sc.slowFrom) / (1 - sc.slowFrom) * (1 - sc.slowestSpeed);
+  }
+  function lockLevel(t) {
+    var lv = t.kind === 'door' ? t.door.lock : t.obj.def.lock;
+    return CFG.scav.locks[lv] ? lv : 2;
+  }
+
   // The weapon in use. A gun with no ammo left means fighting with fists.
   function weapon() {
     var w = CFG.weapons[S.inv.weapon];
@@ -171,11 +192,14 @@ var Scav = (function () {
   function say(text, color, f, x) {
     S.fx.push({ text: text, color: color || '#fff', f: f === undefined ? S.p.f : f, x: x === undefined ? S.p.x : x, t: 0 });
   }
-  function noise(level, f, x) {
-    S.rings.push({ f: f, x: x, t: 0, level: level });
+  // A sound. With range, only enemies that close hear it (range2 for the floors above and below).
+  function noise(level, f, x, range, range2) {
+    S.rings.push({ f: f, x: x, t: 0, level: level, small: !!range });
     S.enemies.forEach(function (e) {
       if (e.state === 'alert' || e.hp <= 0) return;
-      var hear = e.f === f || (Math.abs(e.f - f) === 1 && Math.abs(e.x - x) < CFG.scav.noiseRangeOtherFloor * level);
+      var dx = Math.abs(e.x - x), hear;
+      if (range) hear = (e.f === f && dx < range) || (Math.abs(e.f - f) === 1 && dx < range2);
+      else hear = e.f === f || (Math.abs(e.f - f) === 1 && dx < CFG.scav.noiseRangeOtherFloor * level);
       if (!hear) return;
       e.state = 'investigate';
       e.tx = Math.max(e.lo, Math.min(e.hi, x));
@@ -204,10 +228,11 @@ var Scav = (function () {
       bd = dd; best = { kind: 'obj', obj: o, f: d.f, x: d.x, label: label, name: d.name };
     });
     S.doors.forEach(function (dr, i) {
-      if (dr.f !== p.f || !dr.locked) return;
+      if (dr.f !== p.f) return;
       var dd = Math.abs(dr.x - p.x);
       if (dd > 4 || dd >= bd) return;
-      bd = dd; best = { kind: 'door', door: dr, idx: i, f: dr.f, x: dr.x, label: 'Unlock', name: 'Locked door' };
+      var label = dr.locked ? 'Unlock' : dr.open ? 'Close' : 'Open';
+      bd = dd; best = { kind: 'door', door: dr, idx: i, f: dr.f, x: dr.x, label: label, name: dr.locked ? 'Door, ' + CFG.scav.locks[dr.lock].name.toLowerCase() : 'Door' };
     });
     S.a.ladders.forEach(function (l) {
       var dd = Math.abs(l.x - p.x) + 1;   // other things win when they are as close
@@ -224,7 +249,11 @@ var Scav = (function () {
     if (p.action) p.action = null;
     if (!n) { say('Nothing to use here', '#cfd8dc'); return; }
     if (n.kind === 'ladder') { climb(n.to, n.x); return; }
-    if (n.kind === 'door') { lockChoice(n); return; }
+    if (n.kind === 'door') {
+      if (n.door.locked) lockChoice(n);
+      else { p.hidden = false; p.action = { type: 'door', t: 0, total: CFG.scav.doorSeconds, door: n.door }; }
+      return;
+    }
     if (n.obj.def.type === 'hide' && p.hidden) { p.hidden = false; say('Out of hiding', '#9fb7c9'); return; }
     p.face = Math.sign(n.x - p.x) || p.face;
     arrive(n);
@@ -263,13 +292,10 @@ var Scav = (function () {
     if (id === 'bandage') { useBandage(); return; }
     if (id === 'lockpick' || id === 'crowbar') {
       var n = findNear();
-      var lock = n && (n.kind === 'door' || (n.kind === 'obj' && !n.obj.opened)) ? n : null;
+      var lock = n && ((n.kind === 'door' && n.door.locked) || (n.kind === 'obj' && !n.obj.opened)) ? n : null;
       if (!lock) { say('Get close to a lock first', '#f0b37a'); return; }
-      var work = S.spec.workMult || 1;
       S.p.hidden = false;
-      S.p.action = id === 'lockpick'
-        ? { type: 'pick', t: 0, total: CFG.scav.lockpickSeconds * work, target: lock }
-        : { type: 'pry', t: 0, total: CFG.scav.crowbarSeconds * work, target: lock };
+      S.p.action = lockAction(id === 'lockpick' ? 'pick' : 'pry', lock);
       return;
     }
     say('You cannot use ' + CFG.items[id].name.toLowerCase() + ' here', '#cfd8dc');
@@ -308,17 +334,17 @@ var Scav = (function () {
     if (Math.abs(x - S.p.x) > 1) S.p.face = x > S.p.x ? 1 : -1;
   }
 
-  // Walk sideways, stopped by walls and locked doors.
+  // Walk sideways, stopped by walls and closed doors.
   function walk(dx) {
     var p = S.p, rs = rooms(p.f), r = roomAt(p.f, p.x), m = 1.5;
     var nx = Math.max(m, Math.min(100 - m, p.x + dx));
     if (dx > 0 && r < rs.length - 1 && nx > rs[r][1] - m) {
       var dr = doorBetween(p.f, r, r + 1);
-      if (!dr || dr.locked) nx = Math.min(nx, rs[r][1] - m);
+      if (!dr || !dr.open) nx = Math.min(nx, rs[r][1] - m);
     }
     if (dx < 0 && r > 0 && nx < rs[r][0] + m) {
       var dl = doorBetween(p.f, r - 1, r);
-      if (!dl || dl.locked) nx = Math.max(nx, rs[r][0] + m);
+      if (!dl || !dl.open) nx = Math.max(nx, rs[r][0] + m);
     }
     p.x = nx;
     var rk = key(p.f, roomAt(p.f, p.x));
@@ -344,20 +370,22 @@ var Scav = (function () {
   function lockChoice(t) {
     var hasPick = count('lockpick') > 0, hasBar = count('crowbar') > 0;
     var name = t.kind === 'door' ? 'Locked door' : t.obj.def.name;
-    S.paused = true;
-    UI.lockChoice(name, hasPick, hasBar, function (choice) {
+    S.paused = true; S.useHeld = false;
+    UI.lockChoice(name, hasPick, hasBar, CFG.scav.locks[lockLevel(t)], function (choice) {
       if (!S) return;
       S.paused = false;
-      if (!choice) return;
-      var work = S.spec.workMult || 1;
-      if (choice === 'pick') S.p.action = { type: 'pick', t: 0, total: CFG.scav.lockpickSeconds * work, target: t };
-      if (choice === 'pry') S.p.action = { type: 'pry', t: 0, total: CFG.scav.crowbarSeconds * work, target: t };
+      if (choice) S.p.action = lockAction(choice, t);
     });
+  }
+  function lockAction(kind, t) {
+    var L = CFG.scav.locks[lockLevel(t)], work = S.spec.workMult || 1;
+    return { type: kind, t: 0, total: (kind === 'pick' ? L.pickSeconds : L.prySeconds) * work, target: t };
   }
 
   function unlock(t) {
     if (t.kind === 'door') {
       t.door.locked = false;
+      t.door.open = true;
       S.st.open.push('door' + t.idx);
       regions();
       say('Unlocked', '#cfe3a8', t.f, t.x);
@@ -377,12 +405,14 @@ var Scav = (function () {
       remember(o);
       openLoot(o);
     } else if (a.type === 'pick') {
-      if (Math.random() < CFG.scav.lockpickBreak) {
+      if (Math.random() < CFG.scav.locks[lockLevel(a.target)].breakChance) {
         take('lockpick', 1);
         say('The lockpick broke!', '#ff8a7a');
         UI.scavHud(S);
         if (count('lockpick') > 0) S.p.action = { type: 'pick', t: 0, total: a.total, target: a.target };
       } else unlock(a.target);
+    } else if (a.type === 'door') {
+      a.door.open = !a.door.open;
     } else if (a.type === 'pry') {
       noise(1, S.p.f, S.p.x);
       say('CRACK!', '#ffd27a');
@@ -477,6 +507,10 @@ var Scav = (function () {
 
   function updateEnemy(e, dt) {
     if (e.hp <= 0) return;
+    // Enemies open closed doors that are not locked when they walk up to them
+    S.doors.forEach(function (dr) {
+      if (dr.f === e.f && !dr.open && !dr.locked && Math.abs(dr.x - e.x) < 2.5) dr.open = true;
+    });
     e.cd = Math.max(0, e.cd - dt);
     e.hurtT = Math.max(0, e.hurtT - dt);
     var p = S.p, sees = canSee(e), dist = Math.abs(p.x - e.x);
@@ -581,15 +615,30 @@ var Scav = (function () {
     p.swingT = Math.max(0, p.swingT - dt);
     // Moving
     if (p.climb) {
-      p.climb.t += dt / CFG.scav.climbSeconds;
+      p.climb.t += dt / CFG.scav.climbSeconds * loadSpeed();
       if (p.climb.t >= 1) { p.f = p.climb.to; p.climb = null; S.seen[key(p.f, roomAt(p.f, p.x))] = true; }
     } else {
-      var ax = Controls.axis();
-      if (Math.abs(ax.x) > 0.05) {
+      var ax = Controls.axis(), sc = CFG.scav, ls = loadSpeed();
+      var moving = Math.abs(ax.x) > 0.05;
+      // Running: needs run stamina, and is not possible when carrying too much
+      var canRun = ls > sc.overloadSpeed && p.runE > 0 && (p.running || p.runE >= sc.runMinToStart);
+      p.running = moving && Controls.run() && canRun;
+      if (p.running) {
+        p.runE = Math.max(0, p.runE - sc.runDrain * (2 - ls) * dt);
+        p.restT = 0;
+        p.stepT -= dt;
+        if (p.stepT <= 0) { p.stepT = sc.runNoiseEvery; noise(1, p.f, p.x, sc.runNoiseRange, sc.runNoiseRangeOtherFloor); }
+        if (p.runE <= 0) say('Out of breath', '#f0b37a');
+      } else {
+        p.restT += dt;
+        if (p.restT > sc.runRegenDelay) p.runE = Math.min(sc.runMax, p.runE + sc.runRegen * ls * dt);
+        p.stepT = 0;
+      }
+      if (moving) {
         if (p.action) { p.action = null; say('Stopped', '#cfd8dc'); }
         if (p.hidden) p.hidden = false;
         p.face = ax.x > 0 ? 1 : -1;
-        walk(ax.x * CFG.scav.walkSpeed * dt);
+        walk(ax.x * sc.walkSpeed * ls * (p.running ? sc.runSpeed : 1) * dt);
         p.walkT += dt * Math.abs(ax.x);
       }
       if (Math.abs(ax.y) > 0.5 && !p.action) {
@@ -605,7 +654,7 @@ var Scav = (function () {
     S.near = findNear();
 
     // Working
-    if (p.action && (p.action.type === 'search' || p.action.type === 'pick' || p.action.type === 'pry')) {
+    if (p.action && (p.action.type === 'search' || p.action.type === 'pick' || p.action.type === 'pry' || p.action.type === 'door')) {
       p.action.t += dt;
       if (p.action.t >= p.action.total) { var a = p.action; p.action = null; actionDone(a); }
     }
@@ -719,10 +768,6 @@ var Scav = (function () {
         c.fillStyle = '#2a2622';
         if (dr) {
           c.fillRect(wx - 3, y0b, 6, (y1b - y0b) * 0.35);
-          if (dr.locked) {
-            c.fillStyle = '#5a3d27'; c.fillRect(wx - 5, y0b + (y1b - y0b) * 0.35, 10, (y1b - y0b) * 0.65 - 4);
-            c.font = '13px system-ui'; c.textAlign = 'center'; c.fillText('🔒', wx, y0b + (y1b - y0b) * 0.62);
-          }
         } else c.fillRect(wx - 3, y0b, 6, y1b - y0b);
       });
     }
@@ -754,6 +799,29 @@ var Scav = (function () {
         }
       });
     }
+    // doors, drawn over the dark so they can always be seen
+    for (f = 0; f < n; f++) {
+      a.floors[f].forEach(function (rm, ri) {
+        if (ri === 0) return;
+        var dr = doorBetween(f, ri - 1, ri);
+        if (!dr) return;
+        var wx = X(rm[0]), y1b = FY(f), y0b = FY(f + 1);
+          var dh = (y1b - y0b) * 0.65 - 4, dy = y0b + (y1b - y0b) * 0.35;
+        var dw = 8 * layout.ps;
+        if (!dr.open) {
+          c.fillStyle = dr.locked ? '#5a3d27' : '#7a5a3a'; c.fillRect(wx - dw, dy, dw * 2, dh);
+          c.strokeStyle = '#2e241a'; c.lineWidth = 2; c.strokeRect(wx - dw, dy, dw * 2, dh);
+          c.fillStyle = '#d8b878'; c.beginPath(); c.arc(wx + dw * 0.5, dy + dh * 0.55, 2 * layout.ps, 0, 7); c.fill();   // handle
+          if (dr.locked) {
+            c.font = Math.round(13 * layout.ps) + 'px system-ui'; c.textAlign = 'center'; c.fillText('🔒', wx, dy + dh * 0.35);
+            c.fillStyle = '#e8dcc0'; c.font = 'bold ' + Math.round(8 * layout.ps) + 'px system-ui'; c.fillText('●'.repeat(dr.lock), wx, dy + dh * 0.35 + 13 * layout.ps);
+          }
+        } else {
+          c.fillStyle = '#7a5a3a'; c.fillRect(wx + 3, dy, dw * 0.6, dh);              // swung open against the wall
+          c.strokeStyle = '#2e241a'; c.lineWidth = 1; c.strokeRect(wx + 3, dy, dw * 0.6, dh);
+        }
+      });
+    }
     // Footsteps: you can hear someone moving in a dark room near you
     S.enemies.forEach(function (e) {
       if (e.hp <= 0 || S.seen[key(e.f, roomAt(e.f, e.x))] || S.p.climb) return;
@@ -777,6 +845,7 @@ var Scav = (function () {
       r.t += dt;
       var y = FY(r.f) - layout.floorH * 0.4;
       c.strokeStyle = 'rgba(255,210,120,' + (0.7 - r.t * 0.7) + ')'; c.lineWidth = 2;
+      if (r.small) { var rr = CFG.scav.runNoiseRange / 100 * layout.bw; c.lineWidth = 1.5; c.beginPath(); c.arc(X(r.x), FY(r.f) - 4, 6 + r.t * 2 * rr, Math.PI, 0); c.stroke(); return r.t < 0.5; }
       c.beginPath(); c.arc(X(r.x), y, 10 + r.t * 90 * r.level, 0, Math.PI * 2); c.stroke();
       return r.t < 1;
     });
@@ -913,6 +982,7 @@ var Scav = (function () {
   return {
     start: start, stop: stop, useBandage: useBandage, leave: leave, equipFromBag: equipFromBag,
     interact: interact, useDown: useDown, useUp: useUp, select: select, faceToward: faceToward,
+    carriedKg: function () { return carriedKg(); }, carryLimit: function () { return carryLimit(); },
     relayout: function () { resize(); },
     get state() { return S; },
     // for tests
