@@ -629,7 +629,7 @@ var Scav = (function () {
     // Room at the sides for the joystick (left) and buttons (right), so the survivor is never under them.
     var small = window.innerWidth <= 700;
     var sideL = touch ? (small ? 134 : 146) : 10, sideR = touch ? (small ? 160 : 172) : 10;
-    var water = Math.max(58, r.height * 0.1);                               // room for the item bar
+    var water = Math.max(touch ? 70 : 62, r.height * 0.1);                   // room for the item bar under the building
     var sky = 22;
     // Zoomed in: one floor fills most of the screen height, and the camera follows the survivor.
     var floorH = Math.max(90, Math.min(CFG.scav.maxFloorPx, (r.height - water - sky) * CFG.scav.floorScreenShare));
@@ -647,7 +647,7 @@ var Scav = (function () {
     else ox = Math.max(L.w - L.sideR - L.bw, Math.min(L.sideL, (L.sideL + L.w - L.sideR) / 2 - p.x / 100 * L.bw));
     var low = L.h - L.water, high = n * L.floorH + L.sky + 18;   // ground at the bottom / roof at the top
     if (high <= low) gy = low;
-    else gy = Math.max(low, Math.min(high, L.h * 0.66 + (pf + 0.5) * L.floorH));
+    else gy = Math.max(low, Math.min(high, low + pf * L.floorH));   // the floor the survivor stands on sits just above the item bar
     L.ox += (ox - L.ox) * k;
     L.gy += (gy - L.gy) * k;
   }

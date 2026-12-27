@@ -2,7 +2,7 @@
    Change numbers in this file to balance the game. No game logic belongs here. */
 var CFG = {
   saveVersion: 1,
-  title: 'Salt & Rust',
+  title: 'Last Harbour',
 
   // ---- Start of a new game ----
   start: {

@@ -132,7 +132,7 @@ var UI = (function () {
       if (hp < CFG.health.max) h += '<div class="btns"><button class="btn ghost small" data-act="bandage" data-i="' + i + '"' + (d.store.bandage > 0 ? '' : ' disabled') + '>🩹 Use bandage (' + d.store.bandage + ')</button></div>';
       h += '</div>';
     });
-    h += '<h2>Settings</h2><div class="card"><div class="sub">Salt &amp; Rust prototype · save version ' + CFG.saveVersion + '</div><div class="btns"><button class="btn red small" data-act="erase">Start a new game</button></div></div>';
+    h += '<h2>Settings</h2><div class="card"><div class="sub">Last Harbour prototype · save version ' + CFG.saveVersion + '</div><div class="btns"><button class="btn red small" data-act="erase">Start a new game</button></div></div>';
     return h;
   }
 
