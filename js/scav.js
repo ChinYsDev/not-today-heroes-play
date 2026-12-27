@@ -329,7 +329,7 @@ var Scav = (function () {
   function arrive(t) {
     if (t.kind === 'door') { lockChoice(t); return; }
     var o = t.obj, type = o.def.type;
-    if (type === 'exit') { finish('home'); return; }
+    if (type === 'exit') { confirmLeave(); return; }
     if (type === 'hide') {
       var watched = S.enemies.some(function (e) { return e.state === 'alert' && e.hp > 0 && canSee(e); });
       if (watched) { say('They are watching you!', '#ff8a7a'); return; }
@@ -431,7 +431,16 @@ var Scav = (function () {
 
   function leave() {
     if (!S || S.over || !nearExit()) return;
-    finish('home');
+    confirmLeave();
+  }
+  // Ask first, so a mistaken press does not end the trip.
+  function confirmLeave() {
+    S.paused = true; S.useHeld = false;
+    UI.confirmLeave(S, function (yes) {
+      if (!S) return;
+      S.paused = false;
+      if (yes) finish('home');
+    });
   }
   function nearExit() {
     var ex = S.objs.exit.def;

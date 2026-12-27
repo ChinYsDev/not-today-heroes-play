@@ -317,9 +317,16 @@ var UI = (function () {
     h += '</div><div class="btns"><button class="btn warm grow" data-act="tpackclose">Back</button></div>';
     modal(h);
   }
+  var leaveCb = null;
+  function confirmLeave(S, cb) {
+    leaveCb = cb;
+    var n = S.inv.bag.reduce(function (t, sl) { return t + sl.n; }, 0);
+    modal('<h2>⛵ Go back to the boat?</h2><p class="note">The trip ends now. You keep everything you carry' + (n ? ' (' + n + ' item' + (n > 1 ? 's' : '') + ' in the backpack)' : '') + '.</p>' +
+      '<div class="btns"><button class="btn warm grow" data-act="leaveyes">Yes, go back</button><button class="btn ghost grow" data-act="leaveno">Keep looking</button></div>');
+  }
   // Escape, B or I closes whatever is open during a trip.
   function closeTripModal() {
-    var b = $('modal').querySelector('[data-act=lclose],[data-act=lock][data-id=""],[data-act=tpackclose],[data-act=triphelp]');
+    var b = $('modal').querySelector('[data-act=lclose],[data-act=lock][data-id=""],[data-act=tpackclose],[data-act=triphelp],[data-act=leaveno]');
     if (b) b.click();
   }
 
@@ -415,6 +422,7 @@ var UI = (function () {
       case 'tbag': Scav.equipFromBag(i); renderPack(); break;
       case 'tsel': Scav.select(i); break;
       case 'tpack': backpack(); break;
+      case 'leaveyes': case 'leaveno': var lc = leaveCb; leaveCb = null; closeModal(); if (lc) lc(act === 'leaveyes'); break;
       case 'tpackclose': closeModal(); if (Scav.state) { Scav.state.paused = false; UI.scavHud(Scav.state); } break;
       case 'erase':
         modal('<h2>Start a new game?</h2><p class="note">This deletes your boat, crew and everything in storage. It cannot be undone.</p><div class="btns"><button class="btn red grow" data-act="erase2">Yes, delete everything</button><button class="btn ghost" data-act="close">Keep playing</button></div>');
@@ -481,7 +489,7 @@ var UI = (function () {
     document.addEventListener('visibilitychange', function () { if (document.hidden) Save.write(); });
   }
 
-  return { init: init, toast: toast, scavHud: scavHud, scavTick: scavTick, lockChoice: lockChoice, loot: loot, render: render, backpack: backpack, closeTripModal: closeTripModal };
+  return { init: init, toast: toast, scavHud: scavHud, scavTick: scavTick, lockChoice: lockChoice, loot: loot, render: render, backpack: backpack, closeTripModal: closeTripModal, confirmLeave: confirmLeave };
 })();
 
 window.addEventListener('load', UI.init);
