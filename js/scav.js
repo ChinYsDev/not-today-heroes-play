@@ -13,11 +13,12 @@ var Scav = (function () {
     S = {
       areaId: areaId, a: a, st: st, s: s, info: info, spec: spec,
       time: a.time, warned: false, paused: false, over: false,
-      p: { f: 0, x: a.objects[0].x + 4, hp: s.hp, hidden: false, climb: null, path: [], goal: null, action: null, attack: null, cd: 0, face: 1, hurtT: 0 },
+      p: { f: 0, x: a.objects[0].x + 4, hp: s.hp, hidden: false, climb: null, action: null, cd: 0, face: 1, hurtT: 0, swingT: 0, walkT: 0 },
+      sel: 0, useHeld: false, near: null,
       inv: { weapon: equip.weapon || null, tools: equip.tools.map(function (t) { return t && t.n > 0 ? { id: t.id, n: t.n } : null; }), bag: [] },
       bagMax: Game.bagSlots(s),
       doors: a.doors.map(function (dr, i) { return { f: dr.f, x: dr.x, locked: !!dr.lock && st.open.indexOf('door' + i) < 0 }; }),
-      objs: {}, enemies: [], seen: {}, fog: {}, fx: [], rings: [], marks: [], shake: 0, log: { found: {} }
+      objs: {}, enemies: [], seen: {}, fog: {}, fx: [], rings: [], shake: 0, log: { found: {} }
     };
     while (S.inv.tools.length < CFG.scav.toolSlots) S.inv.tools.push(null);
     a.objects.forEach(function (o) {
@@ -38,7 +39,6 @@ var Scav = (function () {
     resize();
     window.addEventListener('resize', resize);
     if (window.ResizeObserver) { ro = new ResizeObserver(resize); ro.observe(canvas.parentNode); }
-    canvas.onpointerdown = onTap;
     lastT = performance.now();
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(frame);
@@ -48,7 +48,6 @@ var Scav = (function () {
     cancelAnimationFrame(raf);
     window.removeEventListener('resize', resize);
     if (ro) { ro.disconnect(); ro = null; }
-    if (canvas) canvas.onpointerdown = null;
     S = null;
   }
 
@@ -103,15 +102,6 @@ var Scav = (function () {
     });
     steps.push({ walk: x1 });
     return steps;
-  }
-  function reachable(f, x) {
-    var seen = {}, q = [{ f: f, r: roomAt(f, x) }];
-    seen[key(q[0].f, q[0].r)] = true;
-    while (q.length) {
-      var n = q.shift();
-      neighbours(n.f, n.r).forEach(function (m) { var k = key(m.f, m.r); if (!seen[k]) { seen[k] = true; q.push(m); } });
-    }
-    return seen;
   }
   // Each enemy keeps to the rooms on its own floor that its doors connect.
   function regions() {
@@ -194,68 +184,145 @@ var Scav = (function () {
   }
 
   // ---------- Input ----------
-  function onTap(ev) {
-    if (!S || S.paused || S.over) return;
-    ev.preventDefault();
-    var r = canvas.getBoundingClientRect();
-    var px = ev.clientX - r.left, py = ev.clientY - r.top;
-    var L = layout;
-    var f = Math.floor((L.groundY - py) / L.floorH);
-    if (f < 0) f = 0;
-    if (f >= S.a.floors.length) f = S.a.floors.length - 1;
-    var x = (px - L.left) / L.bw * 100;
-    x = Math.max(1, Math.min(99, x));
-    S.marks.push({ px: L.left + x / 100 * L.bw, f: f, t: 0 });
-    if (S.p.climb) return;
-    S.p.action = null;
-    S.p.attack = null;
-    if (S.p.hidden) { S.p.hidden = false; }
+  function canAct() { return S && !S.paused && !S.over && !S.p.climb; }
 
-    // Enemy?
-    var best = null, bd = 12;
-    S.enemies.forEach(function (e) {
-      if (e.hp <= 0 || e.f !== f || !S.seen[key(e.f, roomAt(e.f, e.x))]) return;
-      var dd = Math.abs(e.x - x);
-      if (dd < bd) { bd = dd; best = e; }
-    });
-    if (best) { S.p.attack = best; S.p.goal = null; S.p.path = []; return; }
-
-    // Door?
-    for (var i = 0; i < S.doors.length; i++) {
-      var dr = S.doors[i];
-      if (dr.f === f && dr.locked && Math.abs(dr.x - x) < 4) { goUse({ kind: 'door', door: dr, idx: i, f: f, x: dr.x }); return; }
-    }
-    // Object?
-    var ob = null, od = 7;
+  // The nearest thing the survivor can use: an object, a locked door or a ladder.
+  function findNear() {
+    var p = S.p, best = null, bd = 99;
+    if (p.climb) return null;
     Object.keys(S.objs).forEach(function (id) {
-      var o = S.objs[id];
-      if (o.def.f !== f || !S.seen[key(f, roomAt(f, o.def.x))]) return;
-      var dd = Math.abs(o.def.x - x);
-      if (dd < od) { od = dd; ob = o; }
+      var o = S.objs[id], d = o.def;
+      if (d.f !== p.f || !sameRoom(d.f, d.x, p.f, p.x)) return;
+      var dd = Math.abs(d.x - p.x);
+      if (dd > 6 || dd >= bd) return;
+      var label;
+      if (d.type === 'exit') label = 'Leave';
+      else if (d.type === 'hide') label = p.hidden ? 'Come out' : 'Hide';
+      else if (!o.opened) label = 'Unlock';
+      else if (!o.searched) label = 'Search';
+      else label = o.items && Object.keys(o.items).length ? 'Take' : 'Empty';
+      bd = dd; best = { kind: 'obj', obj: o, f: d.f, x: d.x, label: label, name: d.name };
     });
-    if (ob) { goUse({ kind: 'obj', obj: ob, f: f, x: ob.def.x }); return; }
-
-    walkTo(f, x, null);
+    S.doors.forEach(function (dr, i) {
+      if (dr.f !== p.f || !dr.locked) return;
+      var dd = Math.abs(dr.x - p.x);
+      if (dd > 4 || dd >= bd) return;
+      bd = dd; best = { kind: 'door', door: dr, idx: i, f: dr.f, x: dr.x, label: 'Unlock', name: 'Locked door' };
+    });
+    S.a.ladders.forEach(function (l) {
+      var dd = Math.abs(l.x - p.x) + 1;   // other things win when they are as close
+      if (dd > 4 || dd >= bd) return;
+      if (l.f === p.f && S.a.floors[l.f + 1]) { bd = dd; best = { kind: 'ladder', to: l.f + 1, f: p.f, x: l.x, label: 'Climb up' }; }
+      else if (l.f + 1 === p.f) { bd = dd; best = { kind: 'ladder', to: l.f, f: p.f, x: l.x, label: 'Climb down' }; }
+    });
+    return best;
   }
 
-  function walkTo(f, x, then) {
-    var steps = route(S.p.f, S.p.x, f, x);
-    if (!steps) { say('No way through. Something is locked.', '#f0b37a'); return false; }
-    S.p.path = steps;
-    S.p.goal = then;
-    return true;
+  function interact() {
+    if (!canAct()) return;
+    var p = S.p, n = findNear();
+    if (p.action) p.action = null;
+    if (!n) { say('Nothing to use here', '#cfd8dc'); return; }
+    if (n.kind === 'ladder') { climb(n.to, n.x); return; }
+    if (n.kind === 'door') { lockChoice(n); return; }
+    if (n.obj.def.type === 'hide' && p.hidden) { p.hidden = false; say('Out of hiding', '#9fb7c9'); return; }
+    p.face = Math.sign(n.x - p.x) || p.face;
+    arrive(n);
   }
 
-  function goUse(t) {
-    if (t.kind === 'door') {
-      var reach = reachable(S.p.f, S.p.x);
-      var left = key(t.f, roomAt(t.f, t.x - 0.5)), right = key(t.f, roomAt(t.f, t.x + 0.5));
-      var side = reach[left] ? -3 : reach[right] ? 3 : 0;
-      if (!side) { say('Cannot reach that door', '#f0b37a'); return; }
-      walkTo(t.f, t.x + side, t);
+  function climb(to, x) {
+    var p = S.p;
+    p.hidden = false; p.action = null;
+    p.x = x;
+    p.climb = { from: p.f, to: to, t: 0 };
+  }
+
+  // Which item the Use button will use: 0 is the weapon, 1 and 2 are the tool slots.
+  function select(i) {
+    if (!S || S.over) return;
+    if (i < 0) i = (S.sel + 1) % (1 + S.inv.tools.length);
+    if (i > 0 && !S.inv.tools[i - 1]) { say('That slot is empty', '#cfd8dc'); return; }
+    S.sel = i;
+    UI.scavHud(S);
+  }
+  function selectedItem() {
+    if (S.sel > 0) {
+      var t = S.inv.tools[S.sel - 1];
+      if (t && t.n > 0) return t.id;
+      S.sel = 0;
+    }
+    return null;   // the weapon
+  }
+
+  function useDown() {
+    if (!S || S.over) return;
+    S.useHeld = true;
+    if (!canAct()) return;
+    var id = selectedItem();
+    if (!id) { attack(true); return; }
+    if (id === 'bandage') { useBandage(); return; }
+    if (id === 'lockpick' || id === 'crowbar') {
+      var n = findNear();
+      var lock = n && (n.kind === 'door' || (n.kind === 'obj' && !n.obj.opened)) ? n : null;
+      if (!lock) { say('Get close to a lock first', '#f0b37a'); return; }
+      var work = S.spec.workMult || 1;
+      S.p.hidden = false;
+      S.p.action = id === 'lockpick'
+        ? { type: 'pick', t: 0, total: CFG.scav.lockpickSeconds * work, target: lock }
+        : { type: 'pry', t: 0, total: CFG.scav.crowbarSeconds * work, target: lock };
       return;
     }
-    walkTo(t.f, t.x, t);
+    say('You cannot use ' + CFG.items[id].name.toLowerCase() + ' here', '#cfd8dc');
+  }
+  function useUp() { if (S) S.useHeld = false; }
+
+  // Attack with the weapon. A swing at nothing still takes time, but makes no noise.
+  function attack(pressed) {
+    var p = S.p;
+    if (p.cd > 0) return;
+    var w = weapon(), ranged = !!(w.ammo && count(w.ammo) > 0);
+    var target = null, bd = 999;
+    S.enemies.forEach(function (e) {
+      if (e.hp <= 0 || !sameRoom(e.f, e.x, p.f, p.x)) return;
+      var dd = Math.abs(e.x - p.x);
+      if (!ranged && dd > w.range + 1) return;
+      if (Math.sign(e.x - p.x) !== p.face && dd > 2) dd += 50;   // prefer the one in front
+      if (dd < bd) { bd = dd; target = e; }
+    });
+    if (!target) {
+      if (!pressed) return;
+      if (ranged) { say('Nothing to shoot', '#cfd8dc'); return; }
+      p.cd = w.iv * 0.6; p.swingT = 0.18; p.action = null;
+      return;
+    }
+    p.face = Math.sign(target.x - p.x) || p.face;
+    p.cd = w.iv; p.swingT = 0.18; p.action = null;
+    hitEnemy(target);
+    p.hidden = false;
+  }
+
+  function faceToward(clientX) {
+    if (!canAct()) return;
+    var r = canvas.getBoundingClientRect();
+    var x = (clientX - r.left - layout.ox) / layout.bw * 100;
+    if (Math.abs(x - S.p.x) > 1) S.p.face = x > S.p.x ? 1 : -1;
+  }
+
+  // Walk sideways, stopped by walls and locked doors.
+  function walk(dx) {
+    var p = S.p, rs = rooms(p.f), r = roomAt(p.f, p.x), m = 1.5;
+    var nx = Math.max(m, Math.min(100 - m, p.x + dx));
+    if (dx > 0 && r < rs.length - 1 && nx > rs[r][1] - m) {
+      var dr = doorBetween(p.f, r, r + 1);
+      if (!dr || dr.locked) nx = Math.min(nx, rs[r][1] - m);
+    }
+    if (dx < 0 && r > 0 && nx < rs[r][0] + m) {
+      var dl = doorBetween(p.f, r - 1, r);
+      if (!dl || dl.locked) nx = Math.max(nx, rs[r][0] + m);
+    }
+    p.x = nx;
+    var rk = key(p.f, roomAt(p.f, p.x));
+    if (!S.seen[rk]) S.seen[rk] = true;
   }
 
   // ---------- Actions ----------
@@ -472,7 +539,6 @@ var Scav = (function () {
       e.hp = 0;
       S.st.dead.push(e.i);
       say(e.def.name + ' is down', '#cfd8dc', e.f, e.x);
-      S.p.attack = null;
       if (e.def.loot) dropBody(e);
       Save.write();
     }
@@ -503,50 +569,31 @@ var Scav = (function () {
     p.cd = Math.max(0, p.cd - dt);
     p.hurtT = Math.max(0, p.hurtT - dt);
 
+    p.swingT = Math.max(0, p.swingT - dt);
     // Moving
     if (p.climb) {
       p.climb.t += dt / CFG.scav.climbSeconds;
       if (p.climb.t >= 1) { p.f = p.climb.to; p.climb = null; S.seen[key(p.f, roomAt(p.f, p.x))] = true; }
-    } else if (p.attack) {
-      var e = p.attack;
-      if (e.hp <= 0) p.attack = null;
-      else {
-        var w = weapon();
-        var ok = w.ammo && count(w.ammo) > 0 ? sameRoom(e.f, e.x, p.f, p.x) : (e.f === p.f && Math.abs(e.x - p.x) <= w.range && sameRoom(e.f, e.x, p.f, p.x));
-        if (ok) { p.path = []; p.goal = null; p.face = Math.sign(e.x - p.x) || p.face; if (p.cd <= 0) { p.cd = w.iv; hitEnemy(e); } }
-        else {
-          if (!p.path.length || (p.repath = (p.repath || 0) - dt) <= 0) {
-            p.repath = 0.4;
-            if (!walkTo(e.f, e.x, null)) p.attack = null;
-          }
-        }
+    } else {
+      var ax = Controls.axis();
+      if (Math.abs(ax.x) > 0.05) {
+        if (p.action) { p.action = null; say('Stopped', '#cfd8dc'); }
+        if (p.hidden) p.hidden = false;
+        p.face = ax.x > 0 ? 1 : -1;
+        walk(ax.x * CFG.scav.walkSpeed * dt);
+        p.walkT += dt * Math.abs(ax.x);
       }
-    }
-    // Fight back by yourself when standing still and attacked
-    if (!p.attack && !p.path.length && !p.action && !p.climb && !p.hidden && !p.goal) {
-      var w2 = weapon(), ranged = w2.ammo && count(w2.ammo) > 0;
-      S.enemies.forEach(function (en) {
-        if (p.attack || en.hp <= 0 || en.state !== 'alert' || !sameRoom(en.f, en.x, p.f, p.x)) return;
-        if (ranged || Math.abs(en.x - p.x) <= w2.range + 1) p.attack = en;
-      });
-    }
-    if (!p.climb && p.path.length) {
-      var s0 = p.path[0];
-      if (s0.walk !== undefined) {
-        var dx = s0.walk - p.x;
-        if (Math.abs(dx) > 0.2) p.face = Math.sign(dx);
-        var o = { x: p.x };
-        var done = moveToward(o, s0.walk, CFG.scav.walkSpeed, dt);
-        p.x = o.x;
-        if (done) p.path.shift();
-        var rk = key(p.f, roomAt(p.f, p.x));
-        if (!S.seen[rk]) S.seen[rk] = true;
-      } else if (s0.climb !== undefined) {
-        p.climb = { from: p.f, to: s0.climb, t: 0 };
-        p.path.shift();
+      if (Math.abs(ax.y) > 0.5 && !p.action) {
+        var up = ax.y > 0;
+        S.a.ladders.forEach(function (l) {
+          if (p.climb || Math.abs(l.x - p.x) > 3) return;
+          if (up && l.f === p.f && S.a.floors[l.f + 1]) climb(l.f + 1, l.x);
+          else if (!up && l.f + 1 === p.f) climb(l.f, l.x);
+        });
       }
-      if (!p.path.length && !p.climb && p.goal) { var g = p.goal; p.goal = null; arrive(g); }
-    } else if (!p.climb && !p.path.length && p.goal) { var g2 = p.goal; p.goal = null; arrive(g2); }
+      if (S.useHeld && !selectedItem() && p.cd <= 0) attack(false);
+    }
+    S.near = findNear();
 
     // Working
     if (p.action && (p.action.type === 'search' || p.action.type === 'pick' || p.action.type === 'pry')) {
@@ -569,21 +616,43 @@ var Scav = (function () {
     canvas.style.height = r.height + 'px';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     var n = S.a.floors.length;
-    var water = Math.max(26, r.height * 0.07);
-    var sky = 26;
-    var floorH = Math.min(240, (r.height - water - sky) / n);
-    var bw = Math.min(r.width - 16, 560);
-    layout = { w: r.width, h: r.height, left: (r.width - bw) / 2, bw: bw, floorH: floorH, groundY: r.height - water, water: water };
+    var touch = document.body.classList.contains('touch');
+    // Room at the sides for the joystick (left) and buttons (right), so the survivor is never under them.
+    var small = window.innerWidth <= 700;
+    var sideL = touch ? (small ? 134 : 146) : 10, sideR = touch ? (small ? 160 : 172) : 10;
+    var water = Math.max(58, r.height * 0.1);                               // room for the item bar
+    var sky = 22;
+    // Zoomed in: one floor fills most of the screen height, and the camera follows the survivor.
+    var floorH = Math.max(90, Math.min(CFG.scav.maxFloorPx, (r.height - water - sky) * CFG.scav.floorScreenShare));
+    var bw = floorH * CFG.scav.buildingWidthFloors;
+    layout = { w: r.width, h: r.height, sideL: sideL, sideR: sideR, sky: sky, bw: bw, floorH: floorH, water: water,
+      ps: Math.max(0.8, Math.min(1.8, floorH / 105)), ox: 0, gy: r.height - water };
+    camera(1);
+  }
+  // Moves the camera toward the survivor. k is how far to move this frame (1 = jump there).
+  function camera(k) {
+    var L = layout, p = S.p, n = S.a.floors.length;
+    var pf = p.climb ? p.climb.from + (p.climb.to - p.climb.from) * p.climb.t : p.f;
+    var ox, gy;
+    if (L.bw + L.sideL + L.sideR <= L.w) ox = L.sideL + (L.w - L.sideL - L.sideR - L.bw) / 2;
+    else ox = Math.max(L.w - L.sideR - L.bw, Math.min(L.sideL, (L.sideL + L.w - L.sideR) / 2 - p.x / 100 * L.bw));
+    var low = L.h - L.water, high = n * L.floorH + L.sky + 18;   // ground at the bottom / roof at the top
+    if (high <= low) gy = low;
+    else gy = Math.max(low, Math.min(high, L.h * 0.66 + (pf + 0.5) * L.floorH));
+    L.ox += (ox - L.ox) * k;
+    L.gy += (gy - L.gy) * k;
   }
   function ctxScale() { return window.devicePixelRatio || 1; }
-  function X(x) { return layout.left + x / 100 * layout.bw; }
-  function FY(f) { return layout.groundY - f * layout.floorH; }   // floor line (bottom) of floor f
+  function X(x) { return layout.ox + x / 100 * layout.bw; }
+  function FY(f) { return layout.gy - f * layout.floorH; }   // floor line (bottom) of floor f
 
   var rain = [];
   for (var ri = 0; ri < 60; ri++) rain.push({ x: Math.random(), y: Math.random(), s: 0.6 + Math.random() * 0.8 });
 
   function draw(dt) {
     var L = layout, c = ctx, a = S.a, n = a.floors.length;
+    camera(Math.min(1, dt * 6));
+    var BL = X(0), BR = X(100), GY = FY(0);
     c.setTransform(ctxScale(), 0, 0, ctxScale(), 0, 0);
     c.clearRect(0, 0, L.w, L.h);
     if (S.shake > 0) {
@@ -604,7 +673,7 @@ var Scav = (function () {
     var top = FY(n);
     // Roof
     c.fillStyle = '#3a342e';
-    c.beginPath(); c.moveTo(L.left - 6, top); c.lineTo(L.left + L.bw * 0.15, top - 16); c.lineTo(L.left + L.bw * 0.85, top - 16); c.lineTo(L.left + L.bw + 6, top); c.fill();
+    c.beginPath(); c.moveTo(BL - 6, top); c.lineTo(BL + L.bw * 0.15, top - 16); c.lineTo(BL + L.bw * 0.85, top - 16); c.lineTo(BR + 6, top); c.fill();
 
     for (var f = 0; f < n; f++) {
       var y1 = FY(f), y0 = FY(f + 1);
@@ -626,13 +695,13 @@ var Scav = (function () {
         c.fillText(rm[2], x0 + 5, y0 + 12);
       });
       // floor slab
-      c.fillStyle = '#2a2622'; c.fillRect(L.left - 6, y1 - 4, L.bw + 12, 7);
+      c.fillStyle = '#2a2622'; c.fillRect(BL - 6, y1 - 4, L.bw + 12, 7);
     }
     // outer walls and room walls
     c.fillStyle = '#2a2622';
-    c.fillRect(L.left - 6, top, 6, L.groundY - top);
-    c.fillRect(L.left + L.bw, top, 6, L.groundY - top);
-    c.fillRect(L.left - 6, top - 3, L.bw + 12, 6);
+    c.fillRect(BL - 6, top, 6, GY - top);
+    c.fillRect(BR, top, 6, GY - top);
+    c.fillRect(BL - 6, top - 3, L.bw + 12, 6);
     for (f = 0; f < n; f++) {
       a.floors[f].forEach(function (rm, ri) {
         if (ri === 0) return;
@@ -687,7 +756,7 @@ var Scav = (function () {
       c.globalAlpha = 1;
     });
     // water
-    var wy = L.groundY + 3;
+    var wy = GY + 3;
     c.fillStyle = '#26363b'; c.fillRect(0, wy, L.w, L.h - wy);
     c.strokeStyle = 'rgba(160,190,195,0.25)'; c.lineWidth = 1.5;
     var tt = performance.now() / 700;
@@ -702,13 +771,15 @@ var Scav = (function () {
       c.beginPath(); c.arc(X(r.x), y, 10 + r.t * 90 * r.level, 0, Math.PI * 2); c.stroke();
       return r.t < 1;
     });
-    // where the player tapped
-    S.marks = S.marks.filter(function (mk) {
-      mk.t += dt;
-      c.strokeStyle = 'rgba(243,230,200,' + (0.8 - mk.t * 1.6) + ')'; c.lineWidth = 2;
-      c.beginPath(); c.ellipse(mk.px, FY(mk.f) - 2, 6 + mk.t * 22, 2 + mk.t * 6, 0, 0, 7); c.stroke();
-      return mk.t < 0.5;
-    });
+    // what the survivor can use right now
+    if (S.near && !S.over) {
+      var nr = S.near, txt = nr.label + (nr.name && nr.label !== 'Leave' ? ' · ' + nr.name : '') + (document.body.classList.contains('touch') ? '' : '  [E]');
+      c.font = 'bold 11px system-ui'; c.textAlign = 'center';
+      var tw2 = c.measureText(txt).width + 12, bx = Math.max(tw2 / 2 + 4, Math.min(L.w - tw2 / 2 - 4, X(nr.x))), by = FY(nr.f) - layout.floorH * 0.62;
+      c.fillStyle = 'rgba(15,16,18,0.82)'; c.fillRect(bx - tw2 / 2, by - 12, tw2, 17);
+      c.strokeStyle = '#d39b55'; c.lineWidth = 1; c.strokeRect(bx - tw2 / 2, by - 12, tw2, 17);
+      c.fillStyle = '#f3e6c8'; c.fillText(txt, bx, by + 1);
+    }
     // red edge when hurt
     if (S.p.hurtT > 0) {
       var hg = c.createRadialGradient(L.w / 2, L.h / 2, Math.min(L.w, L.h) * 0.3, L.w / 2, L.h / 2, Math.max(L.w, L.h) * 0.7);
@@ -742,7 +813,7 @@ var Scav = (function () {
       c.fillStyle = '#2f2a25'; c.fillRect(x - 10, y - h * 0.5, 20, h * 0.5);
       c.strokeStyle = '#1c1916'; c.lineWidth = 2; c.strokeRect(x - 10, y - h * 0.5, 20, h * 0.5);
     } else {
-      var big = d.type === 'lockbox' ? 16 : 22;
+      var big = (d.type === 'lockbox' ? 16 : 22) * layout.ps;
       c.fillStyle = d.type === 'lockbox' ? '#6d6f6a' : '#7a5f40';
       c.fillRect(x - big / 2, y - big * 1.1, big, big * 1.1);
       c.strokeStyle = '#2e241a'; c.lineWidth = 2; c.strokeRect(x - big / 2, y - big * 1.1, big, big * 1.1);
@@ -752,8 +823,9 @@ var Scav = (function () {
     }
     c.globalAlpha = 1;
     // Names only for the room the survivor is in, so labels never pile up
-    if (d.type !== 'exit' && playerRoomKey() === key(d.f, roomAt(d.f, d.x))) {
-      var ly = y - (d.type === 'hide' ? h * 0.5 + 4 : 30);
+    var isNear = S.near && S.near.obj === o;
+    if (d.type !== 'exit' && !isNear && playerRoomKey() === key(d.f, roomAt(d.f, d.x))) {
+      var ly = y - (d.type === 'hide' ? h * 0.5 + 4 : 22 * layout.ps * 1.1 + 8);
       c.font = '10px system-ui'; c.textAlign = 'center';
       var tw = c.measureText(d.name).width + 8;
       var lx = Math.max(X(0) + tw / 2, Math.min(X(100) - tw / 2, x));
@@ -779,35 +851,44 @@ var Scav = (function () {
     if (p.climb) y = FY(p.climb.from) - 3 + (FY(p.climb.to) - FY(p.climb.from)) * p.climb.t;
     else y = FY(p.f) - 3;
     c.globalAlpha = p.hidden ? 0.35 : 1;
-    c.fillStyle = 'rgba(255,230,170,0.08)'; c.beginPath(); c.arc(x, y - 18, 26, 0, 7); c.fill();
-    person(x, y, S.info.look, p.face, 1.05, p.hurtT > 0);
-    c.strokeStyle = '#f3e6c8'; c.lineWidth = 1.5; c.strokeRect(x - 6, y - 27, 12, 16);
+    var ps = layout.ps;
+    c.fillStyle = 'rgba(255,230,170,0.08)'; c.beginPath(); c.arc(x, y - 18 * ps, 26 * ps, 0, 7); c.fill();
+    person(x, y, S.info.look, p.face, 1.05 * ps, p.hurtT > 0);
+    c.strokeStyle = '#f3e6c8'; c.lineWidth = 1.5; c.strokeRect(x - 6 * ps, y - 27.5 * ps, 12 * ps, 16 * ps);
+    if (p.swingT > 0) {
+      var sw = 1 - p.swingT / 0.18;
+      c.strokeStyle = 'rgba(255,240,200,0.9)'; c.lineWidth = 3;
+      c.beginPath(); c.arc(x, y - 20 * ps, 16 * ps, p.face > 0 ? -1.2 + sw * 1.6 : Math.PI + 1.2 - sw * 1.6, p.face > 0 ? -0.6 + sw * 1.6 : Math.PI + 0.6 - sw * 1.6, p.face < 0); c.stroke();
+    }
     c.globalAlpha = 1;
     if (p.action && p.action.total) {
       var w = 34, pr = Math.min(1, p.action.t / p.action.total);
-      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(x - w / 2, y - 50, w, 6);
-      c.fillStyle = '#e9c46a'; c.fillRect(x - w / 2, y - 50, w * pr, 6);
+      c.fillStyle = 'rgba(0,0,0,0.6)'; c.fillRect(x - w / 2, y - 50 * ps, w, 6);
+      c.fillStyle = '#e9c46a'; c.fillRect(x - w / 2, y - 50 * ps, w * pr, 6);
     }
-    if (p.hidden) { c.fillStyle = '#9fb7c9'; c.font = '10px system-ui'; c.textAlign = 'center'; c.fillText('hidden', x, y - 44); }
+    if (p.hidden) { c.fillStyle = '#9fb7c9'; c.font = '10px system-ui'; c.textAlign = 'center'; c.fillText('hidden', x, y - 44 * ps); }
   }
 
   function drawEnemy(e) {
     if (e.hp <= 0) return;
     if (!S.seen[key(e.f, roomAt(e.f, e.x))]) return;
     var c = ctx, x = X(e.x), y = FY(e.f) - 3;
+    var ps = layout.ps;
     if (e.type === 'dog') {
+      c.save(); c.translate(x, y); c.scale(ps, ps); x = 0; y = 0;
       c.fillStyle = e.hurtT > 0 ? '#ff6b5a' : '#a37a52';
       c.shadowColor = 'rgba(0,0,0,0.85)'; c.shadowBlur = 4;
       c.fillRect(x - 11, y - 12, 22, 8);
       c.fillRect(x - 10, y - 5, 3, 5); c.fillRect(x + 7, y - 5, 3, 5);
       c.fillRect(x + (e.dir > 0 ? 8 : -16), y - 17, 8, 8);
       c.shadowBlur = 0;
+      c.restore(); x = X(e.x); y = FY(e.f) - 3;
     } else {
-      person(x, y, e.type === 'gunner' ? '#a8473b' : '#a86f45', e.dir, 1, e.hurtT > 0);
-      if (e.type === 'gunner') { c.fillStyle = '#222'; c.fillRect(x + e.dir * 4, y - 21, e.dir * 10, 3); }
-      else { c.fillStyle = '#555'; c.fillRect(x + e.dir * 5, y - 24, e.dir * 3, 14); }
+      person(x, y, e.type === 'gunner' ? '#a8473b' : '#a86f45', e.dir, ps, e.hurtT > 0);
+      if (e.type === 'gunner') { c.fillStyle = '#222'; c.fillRect(x + e.dir * 4 * ps, y - 21 * ps, e.dir * 10 * ps, 3 * ps); }
+      else { c.fillStyle = '#555'; c.fillRect(x + e.dir * 5 * ps, y - 24 * ps, e.dir * 3 * ps, 14 * ps); }
     }
-    var top = e.type === 'dog' ? y - 22 : y - 42;
+    var top = e.type === 'dog' ? y - 22 * ps : y - 42 * ps;
     if (e.state === 'alert') { c.fillStyle = '#ff5a4a'; c.font = 'bold 16px system-ui'; c.textAlign = 'center'; c.fillText('!', x, top); }
     else if (e.aware > 0.05) {
       c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(x - 10, top - 8, 20, 4);
@@ -822,6 +903,8 @@ var Scav = (function () {
 
   return {
     start: start, stop: stop, useBandage: useBandage, leave: leave, equipFromBag: equipFromBag,
+    interact: interact, useDown: useDown, useUp: useUp, select: select, faceToward: faceToward,
+    relayout: function () { resize(); },
     get state() { return S; },
     // for tests
     _layout: function () { return layout; },

@@ -26,9 +26,19 @@
       <div class="hpbar"><i id="thp"></i><span id="thpt"></span></div>
       <div id="ttime"></div>
     </header>
-    <div id="stage"><canvas id="scene"></canvas></div>
-    <footer id="tbar"></footer>
+    <div id="stage">
+      <canvas id="scene"></canvas>
+      <div id="tbar"></div>
+      <div id="pad" class="tc"><div id="knob"></div></div>
+      <div id="acts" class="tc">
+        <button id="bint" class="cbtn"><b>✋</b><span id="bintl">Interact</span></button>
+        <button id="buse" class="cbtn use"><b id="busei">✊</b><span>Use</span></button>
+      </div>
+      <div id="keys" class="kb">WASD move · W/S ladder · E or right-click interact · Space or left-click use · 1–3 choose item · H bandage · B backpack</div>
+    </div>
   </section>
+
+  <div id="rotate"><div><b>↻</b><p>Turn your phone sideways to play.</p><button id="rotfull" class="btn warm">Full screen</button></div></div>
 
   <div id="modal" class="hidden"></div>
   <div id="toast" role="status"></div>
@@ -38,6 +48,7 @@
 <script src="js/save.js"></script>
 <script src="js/game.js"></script>
 <script src="js/scav.js"></script>
+<script src="js/controls.js"></script>
 <script src="js/ui.js"></script>
 </body>
 </html>

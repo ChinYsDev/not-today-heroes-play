@@ -119,7 +119,11 @@ var CFG = {
     lockpickBreak: 0.3,
     crowbarSeconds: 2,
     noiseRangeOtherFloor: 35,
-    luckExtraRoll: 0.08      // chance per luck point of one extra loot roll
+    luckExtraRoll: 0.08,     // chance per luck point of one extra loot roll
+    // Camera zoom
+    floorScreenShare: 0.62,  // one floor is this share of the screen height
+    maxFloorPx: 260,         // but never taller than this many pixels
+    buildingWidthFloors: 5.2 // the building is this many floor-heights wide
   },
 
   enemies: {

@@ -233,9 +233,13 @@ var UI = (function () {
     $('tname').textContent = info.name;
     $('tarea').textContent = AREAS[prep.area].name;
     Scav.start(prep.area, prep.crew, equip, { onEnd: tripEnded });
-    if (!d.seenHelp.trip) {
+    if (!d.seenHelp.trip2) {
       Scav.state.paused = true;
-      modal('<h2>How to scavenge</h2><p class="note">👆 <b>Tap</b> anywhere to walk. Doors and ladders are used for you.<br>📦 <b>Tap</b> a cupboard or crate to search it. A yellow dot means not searched yet.<br>🔒 Locks need a <b>lockpick</b> (quiet) or a <b>crowbar</b> (loud).<br>👁️ A yellow <b>?</b> bar means an enemy is noticing you. A red <b>!</b> means you have been seen. Hide, fight or run.<br>⛵ Get back to the <b>EXIT</b> before dark to keep what you found.</p><div class="btns"><button class="btn warm grow" data-act="triphelp">Let\'s go</button></div>');
+      modal('<h2>How to scavenge</h2><p class="note">' +
+        (document.body.classList.contains('touch')
+          ? '🕹️ Use the <b>joystick</b> on the left to walk. Push it up or down at a ladder to climb.<br>✋ <b>Interact</b> searches, opens, hides and leaves. It shows what it will do.<br>👊 <b>Use</b> uses the item picked in the bar at the bottom: hit with your weapon, or use a tool. Hold it to keep attacking.<br>'
+          : '⌨️ <b>WASD</b> or the arrow keys to walk. <b>W</b> and <b>S</b> climb ladders.<br>🖱️ <b>Right-click</b> or <b>E</b> to interact: search, open, hide, leave.<br>🖱️ <b>Left-click</b> or <b>Space</b> to use the picked item: hit with your weapon, or use a tool. Hold to keep attacking.<br>🔢 <b>1–3</b> pick an item, <b>H</b> bandage, <b>B</b> backpack.<br>') +
+        '🔒 Locks need a <b>lockpick</b> (quiet) or a <b>crowbar</b> (loud).<br>🔪 Hit an enemy who has not seen you for a <b>sneak attack</b>.<br>👁️ A yellow <b>?</b> bar means an enemy is noticing you. A red <b>!</b> means you have been seen. Hide, fight or run.<br>⛵ Get back to the <b>EXIT</b> before dark to keep what you found.</p><div class="btns"><button class="btn warm grow" data-act="triphelp">Let\'s go</button></div>');
     }
   }
 
@@ -265,22 +269,24 @@ var UI = (function () {
   }
 
   function scavHud(S) {
-    var h = '<div class="tline"><span class="slot eq" title="Weapon">' + (S.inv.weapon ? I[S.inv.weapon].icon : '✊') + '</span>';
-    S.inv.tools.forEach(function (t) { h += '<span class="slot eq' + (t ? '' : ' empty') + '">' + (t ? I[t.id].icon + '<i>' + t.n + '</i>' : '') + '</span>'; });
+    var sel = S.sel || 0;
+    var h = '<div class="hot">';
+    h += '<button class="slot' + (sel === 0 ? ' sel' : '') + '" data-act="tsel" data-i="0" title="Weapon"><u>1</u>' + (S.inv.weapon ? I[S.inv.weapon].icon : '✊') + '</button>';
+    S.inv.tools.forEach(function (t, k) {
+      h += '<button class="slot' + (t ? '' : ' empty') + (sel === k + 1 ? ' sel' : '') + '" data-act="tsel" data-i="' + (k + 1) + '"><u>' + (k + 2) + '</u>' + (t ? I[t.id].icon + '<i>' + t.n + '</i>' : '') + '</button>';
+    });
     var band = 0;
     S.inv.tools.concat(S.inv.bag).forEach(function (sl) { if (sl && sl.id === 'bandage') band += sl.n; });
-    h += '<span class="sp"></span><button class="btn small ghost" data-act="tbandage"' + (band ? '' : ' disabled') + '>🩹 ' + band + '</button>';
-    h += '<button id="tleave" class="btn small warm" data-act="tleave" disabled>⛵ Leave</button></div>';
-    h += '<div class="tline"><small>🎒 ' + S.inv.bag.length + '/' + S.bagMax + '</small></div><div class="slots">';
-    for (var i = 0; i < S.bagMax; i++) {
-      var sl = S.inv.bag[i];
-      h += '<button class="slot' + (sl ? '' : ' empty') + '" data-act="tbag" data-i="' + i + '">' + (sl ? I[sl.id].icon + (sl.n > 1 ? '<i>' + sl.n + '</i>' : '') : '') + '</button>';
-    }
-    h += '</div>';
+    h += '<span class="sep"></span><button class="btn small ghost" data-act="tbandage"' + (band ? '' : ' disabled') + '>🩹 ' + band + '</button>';
+    h += '<button class="btn small ghost" data-act="tpack">🎒 ' + S.inv.bag.length + '/' + S.bagMax + '</button></div>';
     $('tbar').innerHTML = h;
+    var useIcon = '✊';
+    if (sel > 0 && S.inv.tools[sel - 1]) useIcon = I[S.inv.tools[sel - 1].id].icon;
+    else if (S.inv.weapon) useIcon = I[S.inv.weapon].icon;
+    $('busei').textContent = useIcon;
     scavTick(S, false);
   }
-  function scavTick(S, nearExit) {
+  function scavTick(S) {
     var t = Math.ceil(S.time), el = $('ttime');
     el.textContent = '🌙 ' + Math.floor(t / 60) + ':' + ('0' + t % 60).slice(-2);
     el.classList.toggle('warn', S.time <= CFG.scav.warnSeconds);
@@ -288,8 +294,33 @@ var UI = (function () {
     $('thp').style.width = hp + '%';
     $('thp').style.background = hp < 30 ? '#d9534f' : '#79b26f';
     $('thpt').textContent = '♥ ' + hp;
-    var lv = $('tleave');
-    if (lv) lv.disabled = !nearExit;
+    var lbl = S.near ? S.near.label : 'Interact';
+    if ($('bintl').textContent !== lbl) $('bintl').textContent = lbl;
+    $('bint').classList.toggle('off', !S.near);
+  }
+
+  // The backpack during a trip. Tap a weapon to hold it.
+  function backpack() {
+    var S = Scav.state;
+    if (!S || S.over || !$('modal').classList.contains('hidden')) return;
+    S.paused = true; S.useHeld = false;
+    renderPack();
+  }
+  function renderPack() {
+    var S = Scav.state;
+    var h = '<h2>🎒 Backpack ' + S.inv.bag.length + '/' + S.bagMax + '</h2><p class="note">Tap a weapon to hold it. Everything here goes to storage when you get back to the boat.</p><div class="pick">';
+    S.inv.bag.forEach(function (sl, i) {
+      var w = I[sl.id].kind === 'weapon';
+      h += '<button data-act="tbag" data-i="' + i + '"' + (w ? '' : ' disabled') + '><b>' + I[sl.id].icon + '</b>' + I[sl.id].name + ' ×' + sl.n + (w ? '<br><small>tap to hold</small>' : '') + '</button>';
+    });
+    if (!S.inv.bag.length) h += '<span class="sub">Empty</span>';
+    h += '</div><div class="btns"><button class="btn warm grow" data-act="tpackclose">Back</button></div>';
+    modal(h);
+  }
+  // Escape, B or I closes whatever is open during a trip.
+  function closeTripModal() {
+    var b = $('modal').querySelector('[data-act=lclose],[data-act=lock][data-id=""],[data-act=tpackclose],[data-act=triphelp]');
+    if (b) b.click();
   }
 
   function lockChoice(name, hasPick, hasBar, cb) {
@@ -373,7 +404,7 @@ var UI = (function () {
         prep.slot = -1; renderPrepare(); break;
       case 'go': startTrip(); break;
       case 'close': closeModal(); render(); break;
-      case 'triphelp': d.seenHelp.trip = true; Save.write(); closeModal(); if (Scav.state) Scav.state.paused = false; break;
+      case 'triphelp': d.seenHelp.trip2 = true; Save.write(); closeModal(); if (Scav.state) Scav.state.paused = false; break;
       case 'lock': var cb = lockCb; lockCb = null; closeModal(); if (cb) cb(id || null); break;
       case 'ltake': lootCtx.h.take(id); renderLoot(); break;
       case 'ltakeall': Object.keys(lootCtx.o.items || {}).forEach(function (k) { lootCtx.h.take(k); }); renderLoot(); break;
@@ -381,7 +412,10 @@ var UI = (function () {
       case 'lclose': var h = lootCtx.h; lootCtx = null; closeModal(); h.close(); break;
       case 'tbandage': Scav.useBandage(); break;
       case 'tleave': Scav.leave(); break;
-      case 'tbag': Scav.equipFromBag(i); break;
+      case 'tbag': Scav.equipFromBag(i); renderPack(); break;
+      case 'tsel': Scav.select(i); break;
+      case 'tpack': backpack(); break;
+      case 'tpackclose': closeModal(); if (Scav.state) { Scav.state.paused = false; UI.scavHud(Scav.state); } break;
       case 'erase':
         modal('<h2>Start a new game?</h2><p class="note">This deletes your boat, crew and everything in storage. It cannot be undone.</p><div class="btns"><button class="btn red grow" data-act="erase2">Yes, delete everything</button><button class="btn ghost" data-act="close">Keep playing</button></div>');
         break;
@@ -433,6 +467,7 @@ var UI = (function () {
       }
     }
     document.addEventListener('click', onClick);
+    Controls.init();
     render();
     showEvents(evs, away);
     setInterval(function () {
@@ -446,7 +481,7 @@ var UI = (function () {
     document.addEventListener('visibilitychange', function () { if (document.hidden) Save.write(); });
   }
 
-  return { init: init, toast: toast, scavHud: scavHud, scavTick: scavTick, lockChoice: lockChoice, loot: loot, render: render };
+  return { init: init, toast: toast, scavHud: scavHud, scavTick: scavTick, lockChoice: lockChoice, loot: loot, render: render, backpack: backpack, closeTripModal: closeTripModal };
 })();
 
 window.addEventListener('load', UI.init);
