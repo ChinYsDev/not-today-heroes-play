@@ -3,52 +3,78 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#1b1e22">
+<meta name="theme-color" content="#070b0d">
 <title>Last Harbour</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <div id="app">
-  <section id="boat" class="screen">
-    <header id="res"></header>
-    <main id="view"></main>
-    <nav id="tabs">
-      <button data-tab="boat" class="on"><span>⛵</span>Boat</button>
-      <button data-tab="crew"><span>👥</span>Crew</button>
-      <button data-tab="bench"><span>🔨</span>Workbench</button>
-      <button data-tab="sail"><span>🧭</span>Set sail</button>
-    </nav>
+  <canvas id="back"></canvas>
+
+  <!-- 1. Splash -->
+  <section id="splash" class="screen">
+    <div class="sp-mark"></div>
+    <h1>Last Harbour</h1>
+    <p>Best with sound on</p>
+    <div class="sp-bar"><i></i></div>
   </section>
 
+  <!-- 2. Main menu -->
+  <section id="menu" class="screen hidden"></section>
+
+  <!-- 3. The boat (base) -->
+  <section id="boat" class="screen hidden">
+    <div id="spots"></div>
+    <div id="b-left"></div>
+    <div id="b-right"></div>
+    <button id="b-map" class="hidden" data-act="map"></button>
+    <button id="b-prev" class="edge" data-act="prev" aria-label="Look left"></button>
+    <button id="b-next" class="edge" data-act="next" aria-label="Look right"></button>
+    <div id="b-nav"></div>
+    <div id="b-sail"></div>
+    <div id="fx"></div>
+  </section>
+
+  <!-- 4. Exploring a building -->
   <section id="trip" class="screen hidden">
-    <header id="thud">
-      <div class="who"><b id="tname"></b><small id="tarea"></small></div>
-      <div class="hpbar"><i id="thp"></i><span id="thpt"></span></div>
-      <div class="runbar" title="Run stamina"><i id="trun"></i><span>🏃</span></div>
-      <div id="ttime"></div>
-    </header>
-    <div id="stage">
-      <canvas id="scene"></canvas>
-      <div id="tbar"></div>
-      <div id="pad" class="tc"><div id="knob"></div></div>
-      <div id="acts" class="tc">
-        <button id="bint" class="cbtn"><b>✋</b><span id="bintl">Interact</span></button>
-        <button id="brun" class="cbtn"><b>🏃</b><span>Run</span></button>
-        <button id="buse" class="cbtn use"><b id="busei">✊</b><span>Use</span></button>
+    <canvas id="scene"></canvas>
+    <div id="t-who">
+      <div id="tface"></div>
+      <div class="t-bars">
+        <div class="t-name"><b id="tname"></b><small id="tarea"></small></div>
+        <div class="mbar hp"><i id="thp"></i><span id="thpt"></span></div>
+        <div class="mbar run"><i id="trun"></i></div>
       </div>
-      <div id="keys" class="kb">WASD move · Shift run (loud) · W/S ladder · E or right-click interact · Space or left-click use · 1–3 choose item · H bandage · B backpack</div>
     </div>
+    <div id="t-threat"></div>
+    <div id="t-right">
+      <div id="ttime"></div>
+      <button id="tpause" class="rbtn" data-act="pause" aria-label="Pause"></button>
+    </div>
+    <div id="padzone" class="tc"></div>
+    <div id="pad" class="tc"><div id="knob"></div></div>
+    <div id="tbar"></div>
+    <div id="acts" class="tc">
+      <button id="bint" class="cbtn"><b id="binti"></b><span id="bintl">Interact</span></button>
+      <button id="brun" class="cbtn"><b></b><span>Run</span></button>
+      <button id="buse" class="cbtn"><b id="busei"></b><span id="busel">Hit</span></button>
+    </div>
+    <div id="keys" class="kb"><b>WASD</b> move <b>Shift</b> run <b>E</b> interact <b>Space</b> use <b>1–3</b> item <b>H</b> bandage <b>B</b> bag</div>
   </section>
 
-  <div id="rotate"><div><b>↻</b><p>Turn your phone sideways to play.</p><button id="rotfull" class="btn warm">Full screen</button></div></div>
-
+  <div id="coach" class="hidden"></div>
   <div id="modal" class="hidden"></div>
   <div id="toast" role="status"></div>
+  <div id="rotate"><div><b></b><p>Turn your phone sideways to play</p><button id="rotfull" class="btn amber">Full screen</button></div></div>
 </div>
 <script src="js/config.js"></script>
 <script src="js/areas.js"></script>
 <script src="js/save.js"></script>
 <script src="js/game.js"></script>
+<script src="js/icons.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/art.js"></script>
+<script src="js/boat.js"></script>
 <script src="js/scav.js"></script>
 <script src="js/controls.js"></script>
 <script src="js/ui.js"></script>

@@ -19,29 +19,94 @@ var Game = (function () {
   function survivorInfo(s) { return CFG.survivors[s.id]; }
   function hasMedic() { return D().crew.some(function (s) { return survivorInfo(s).spec === 'medic'; }); }
 
+  // ---------- Areas of the boat ----------
+  // Anything not in the repairs list has always worked
+  function fixed(id) { return !CFG.repairs[id] || !!D().fixed[id]; }
+  function fixedCount() { return Object.keys(CFG.repairs).filter(fixed).length; }
+  function crewMax() { return CFG.crewMax + (fixed('cabin') ? CFG.areaBonus.cabinBeds : 0); }
+  function staminaMax() { return CFG.stamina.max + (fixed('engine') ? CFG.areaBonus.engineStamina : 0); }
+  function repair(id) {
+    var r = CFG.repairs[id], d = D();
+    if (!r || d.fixed[id] || !canAfford(r.cost)) return false;
+    pay(r.cost);
+    d.fixed[id] = true;
+    if (id === 'engine') d.stamina += CFG.areaBonus.engineStamina;
+    settle();
+    Save.write();
+    return true;
+  }
+
+  // ---------- Keepsakes and goals ----------
+  var KEEPS = Object.keys(CFG.items).filter(function (k) { return CFG.items[k].kind === 'keep'; });
+  function has(k) { return D().store[k] > 0; }
+  function keepCount() { return KEEPS.filter(has).length; }
+  function luck(s) { return survivorInfo(s).luck + (has('charm') ? CFG.keepsakes.charmLuck : 0); }
+  function restRate() {
+    return CFG.health.restPerHour + (hasMedic() ? CFG.health.medicRestBonus : 0) + (has('musicbox') ? CFG.keepsakes.musicboxHeal : 0) + (fixed('sick') ? CFG.areaBonus.sickHeal : 0);
+  }
+  function goal() {
+    var d = D(), g = CFG.goals[d.goal], n = 0;
+    if (!g) return null;
+    if (g.need === 'home') n = d.stats.home;
+    else if (/^level\d$/.test(g.need)) n = Object.keys(d.facilities).filter(function (k) { return fixed(k) && d.facilities[k].level >= +g.need.slice(5); }).length;
+    else if (g.need === 'fixed') n = fixedCount();
+    else if (g.need === 'keeps') n = keepCount();
+    else if (g.need === 'crew') n = d.crew.length;
+    else if (g.need.indexOf('from:') === 0) n = d.stats.from[g.need.slice(5)] || 0;
+    return { text: g.text, have: Math.min(n, g.n), n: g.n, give: g.give, done: n >= g.n, no: d.goal + 1, of: CFG.goals.length };
+  }
+  function claimGoal() {
+    var g = goal();
+    if (!g || !g.done) return null;
+    for (var k in g.give) D().store[k] = (D().store[k] || 0) + g.give[k];
+    D().goal++;
+    Save.write();
+    return g.give;
+  }
+  // The keepsake hidden in a building today: { obj, id }, or null. Chosen once a day.
+  function hiddenKeep(areaId) {
+    var d = D(), st = areaState(areaId), a = AREAS[areaId];
+    if (st.keep === undefined) {
+      var taken = Object.keys(d.areas).map(function (k) { var o = d.areas[k]; return o.day === st.day && o.keep ? o.keep.id : null; });
+      var left = KEEPS.filter(function (k) { return !has(k) && taken.indexOf(k) < 0; });
+      var spots = a.objects.filter(function (o) { return (o.type === 'container' || o.type === 'lockbox') && !(st.objs[o.id] && st.objs[o.id].searched); });
+      st.keep = left.length && spots.length && rnd() < a.keepChance
+        ? { id: left[Math.floor(rnd() * left.length)], obj: spots[Math.floor(rnd() * spots.length)].id } : null;
+      Save.write();
+    }
+    return st.keep;
+  }
+
   // ---------- Facilities ----------
   function facInterval(id, level) {
     var f = CFG.facilities[id];
     var up = id === 'lookout' ? CFG.facilityLevels.lookoutSpeedUp : CFG.facilityLevels.speedUp;
-    return f.minutes * 60000 / Math.pow(1 + up, level - 1);
+    var keep = id === 'rain' && has('kettle') ? CFG.keepsakes.kettleSpeed : id === 'net' && has('float') ? CFG.keepsakes.floatSpeed : 1;
+    return f.minutes * 60000 / Math.pow(1 + up, level - 1) * keep / boost(id);
+  }
+  // Repaired areas that help the machines: 1 means no help. The Lookout itself is never helped
+  function boost(id) {
+    var b = CFG.areaBonus, n = 1;
+    if (id === 'lookout') return n;
+    if (fixed('engine')) n += b.engineSpeed;
+    if (id === 'hook' && fixed('lookout')) n += b.lookoutSpeed * D().facilities.lookout.level;
+    return n;
   }
   function facStore(id, level) {
     if (id === 'lookout') return 1;
-    return CFG.facilities[id].store + CFG.facilityLevels.storeUp * (level - 1);
+    return CFG.facilities[id].store + CFG.facilityLevels.storeUp * (level - 1) + (id === 'hook' && fixed('lookout') ? CFG.areaBonus.lookoutStore * D().facilities.lookout.level : 0);
   }
   function lookoutActive() {
     var d = D();
-    return !d.candidate && d.crew.length < CFG.crewMax && nextRecruit() !== null;
+    return fixed('lookout') && !d.candidate && d.crew.length < crewMax() && nextRecruit() !== null;
   }
   function nextRecruit() {
-    var d = D();
-    for (var i = 0; i < CFG.recruitOrder.length; i++) {
-      var id = CFG.recruitOrder[i];
-      if (d.recruited.indexOf(id) < 0 && !d.crew.some(function (s) { return s.id === id; })) return id;
-    }
-    return null;
+    var d = D(), left = CFG.recruitOrder.filter(function (id) { return !d.crew.some(function (s) { return s.id === id; }); });
+    // New faces first. Someone who was turned away asks again later, so a full crew always stays possible
+    return left.filter(function (id) { return d.recruited.indexOf(id) < 0; })[0] || left[0] || null;
   }
   function runFacility(id, dt) {
+    if (!fixed(id)) return;
     var fa = D().facilities[id];
     var cap = facStore(id, fa.level);
     if (id === 'lookout' && !lookoutActive()) { fa.progress = 0; return; }
@@ -57,6 +122,9 @@ var Game = (function () {
     }
   }
 
+  // After something makes the machines faster, anything that is now ready is made at once
+  function settle() { Object.keys(CFG.facilities).forEach(function (id) { if (id !== 'lookout') runFacility(id, 0); }); }
+
   function collect(id) {
     var d = D(), fa = d.facilities[id], got = {};
     if (!fa || fa.stored < 1 || id === 'lookout') return null;
@@ -71,16 +139,42 @@ var Game = (function () {
     return got;
   }
 
+  // Everything waiting in the machines, all at once
+  function waiting() {
+    var d = D(), n = 0;
+    Object.keys(CFG.facilities).forEach(function (id) { if (id !== 'lookout') n += d.facilities[id].stored; });
+    return n;
+  }
+  function collectAll() {
+    var all = {};
+    Object.keys(CFG.facilities).forEach(function (id) { var g = collect(id); for (var k in g) all[k] = (all[k] || 0) + g[k]; });
+    return all;
+  }
+  // How many of each item the machines are making in an hour right now. Full machines make nothing.
+  function perHour() {
+    var d = D(), out = {};
+    Object.keys(CFG.facilities).forEach(function (id) {
+      var fa = d.facilities[id], make = CFG.facilities[id].makes;
+      if (id === 'lookout' || !fixed(id)) return;
+      var rate = fa.stored >= facStore(id, fa.level) ? 0 : 3600000 / facInterval(id, fa.level);
+      if (make !== 'salvage') { out[make] = (out[make] || 0) + rate; return; }
+      var total = CFG.salvage.reduce(function (n, e) { return n + e[1]; }, 0);
+      CFG.salvage.forEach(function (e) { out[e[0]] = (out[e[0]] || 0) + rate * e[1] / total; });
+    });
+    return out;
+  }
+
   function upgradeCost(id) {
     var fa = D().facilities[id];
     if (fa.level >= CFG.facilityLevels.max) return null;
-    return CFG.upgradeCost[id][fa.level];
+    return CFG.upgradeCost[id][fa.level] || null;
   }
   function upgrade(id) {
     var cost = upgradeCost(id);
-    if (!cost || !canAfford(cost)) return false;
+    if (!cost || !fixed(id) || !canAfford(cost)) return false;
     pay(cost);
     D().facilities[id].level++;
+    settle();
     Save.write();
     return true;
   }
@@ -88,7 +182,7 @@ var Game = (function () {
   // ---------- Crafting ----------
   function craft(rid) {
     var r = CFG.recipes.filter(function (x) { return x.id === rid; })[0];
-    if (!r || !canAfford(r.cost)) return false;
+    if (!r || !fixed('bench') || !canAfford(r.cost)) return false;
     pay(r.cost);
     D().store[r.makes] += r.n;
     Save.write();
@@ -98,7 +192,7 @@ var Game = (function () {
   // ---------- Recruiting ----------
   function recruit() {
     var d = D();
-    if (!d.candidate || d.crew.length >= CFG.crewMax || !canAfford(CFG.recruitCost)) return false;
+    if (!d.candidate || d.crew.length >= crewMax() || !canAfford(CFG.recruitCost)) return false;
     pay(CFG.recruitCost);
     d.crew.push(Save.newSurvivor(d.candidate));
     d.recruited.push(d.candidate);
@@ -117,7 +211,7 @@ var Game = (function () {
   // ---------- Crew ----------
   function bagSlots(s) {
     var info = survivorInfo(s), spec = CFG.specs[info.spec];
-    return CFG.scav.bagSlots + (info.str - 1) + (spec.bagBonus || 0);
+    return CFG.scav.bagSlots + (info.str - 1) + (spec.bagBonus || 0) + (has('rucksack') ? CFG.keepsakes.rucksackSlots : 0);
   }
   function canGo(s) { return s.hp >= CFG.health.hurtBelow; }
   function heal(s, amount) { s.hp = Math.min(CFG.health.max, s.hp + amount); }
@@ -136,14 +230,26 @@ var Game = (function () {
     var ta = Date.UTC(+pa[0], +pa[1] - 1, +pa[2]), tb = Date.UTC(+pb[0], +pb[1] - 1, +pb[2]);
     return Math.round((tb - ta) / 86400000);
   }
-  function dailyMeal() {
-    var d = D(), report = { ate: 0, hungry: 0, thirsty: 0 };
+  // How much of an item the crew could eat tonight: the stores and what is waiting in the machines
+  function forMeal(item) { return Object.keys(CFG.facilities).reduce(function (n, id) { return n + (CFG.facilities[id].makes === item && fixed(id) ? D().facilities[id].stored : 0); }, D().store[item]); }
+  // Takes n of an item for a meal, if there is enough: from the stores first, then from what is waiting in the machines
+  function eat(item, n, report) {
+    var d = D(), from = Object.keys(CFG.facilities).filter(function (id) { return CFG.facilities[id].makes === item && fixed(id); });
+    if (forMeal(item) < n) return false;
+    var t = Math.min(n, d.store[item]);
+    d.store[item] -= t; n -= t;
+    from.forEach(function (id) { var u = Math.min(n, d.facilities[id].stored); d.facilities[id].stored -= u; n -= u; report.machines += u; });
+    return true;
+  }
+  // away: the player missed whole days. Hunger then stops at a health where the crew can still go out
+  function dailyMeal(away) {
+    var d = D(), report = { ate: 0, hungry: 0, thirsty: 0, machines: 0 }, least = away ? CFG.meal.awayMinHp : CFG.meal.minHp;
     d.crew.forEach(function (s) {
-      s.hungry = s.thirsty = false;
-      if (d.store.food >= CFG.meal.food) d.store.food -= CFG.meal.food; else { s.hungry = true; report.hungry++; }
-      if (d.store.water >= CFG.meal.water) d.store.water -= CFG.meal.water; else { s.thirsty = true; report.thirsty++; }
+      s.hungry = !eat('food', CFG.meal.food, report); s.thirsty = !eat('water', CFG.meal.water, report);
+      if (s.hungry) report.hungry++;
+      if (s.thirsty) report.thirsty++;
       var dmg = (s.hungry ? CFG.meal.missDamage : 0) + (s.thirsty ? CFG.meal.missDamage : 0);
-      if (dmg) s.hp = Math.max(CFG.meal.minHp, s.hp - dmg); else report.ate++;
+      if (dmg) s.hp = Math.max(Math.min(s.hp, least), s.hp - dmg); else report.ate++;
     });
     return report;
   }
@@ -162,7 +268,7 @@ var Game = (function () {
     Object.keys(CFG.facilities).forEach(function (id) { runFacility(id, dt); });
 
     // Healing on the boat (not for whoever is out on a trip)
-    var rate = CFG.health.restPerHour + (hasMedic() ? CFG.health.medicRestBonus : 0);
+    var rate = restRate();
     d.crew.forEach(function (s) {
       if (d.trip && d.trip.survivor === s.id) return;
       heal(s, rate * dt / 3600000);
@@ -171,12 +277,12 @@ var Game = (function () {
     // Stamina
     var iv = CFG.stamina.refillMinutes * 60000;
     if (now < d.staminaAt) d.staminaAt = now;
-    if (d.stamina >= CFG.stamina.max) d.staminaAt = now;
+    if (d.stamina >= staminaMax()) d.staminaAt = now;
     else {
       var gained = Math.floor((now - d.staminaAt) / iv);
       if (gained > 0) {
-        d.stamina = Math.min(CFG.stamina.max, d.stamina + gained);
-        d.staminaAt = d.stamina >= CFG.stamina.max ? now : d.staminaAt + gained * iv;
+        d.stamina = Math.min(staminaMax(), d.stamina + gained);
+        d.staminaAt = d.stamina >= staminaMax() ? now : d.staminaAt + gained * iv;
       }
     }
 
@@ -185,7 +291,7 @@ var Game = (function () {
     if (today > d.lastDayKey) {
       var days = Math.min(CFG.maxCatchUpDays, Math.max(1, daysBetween(d.lastDayKey, today)));
       var rep = null;
-      for (var i = 0; i < days; i++) rep = dailyMeal();
+      for (var i = 0; i < days; i++) rep = dailyMeal(days > 1);
       d.lastDayKey = today;
       events.push({ type: 'day', days: days, report: rep });
     }
@@ -193,7 +299,7 @@ var Game = (function () {
   }
   function nextStaminaIn(now) {
     var d = D();
-    if (d.stamina >= CFG.stamina.max) return 0;
+    if (d.stamina >= staminaMax()) return 0;
     return Math.max(0, CFG.stamina.refillMinutes * 60000 - (now - d.staminaAt));
   }
 
@@ -214,7 +320,7 @@ var Game = (function () {
     equip.tools.forEach(function (t) { if (t && t.n > 0) need[t.id] = (need[t.id] || 0) + t.n; });
     if (!canAfford(need)) return null;
     pay(need);
-    if (d.stamina >= CFG.stamina.max) d.staminaAt = d.lastSeen;
+    if (d.stamina >= staminaMax()) d.staminaAt = d.lastSeen;
     d.stamina -= a.stamina;
     d.trip = { area: areaId, survivor: s.id, equip: JSON.parse(JSON.stringify(equip)) };
     d.stats.trips++;
@@ -232,6 +338,7 @@ var Game = (function () {
       for (var k in carried) d.store[k] = (d.store[k] || 0) + carried[k];
       if (s) s.hp = Math.max(1, Math.min(CFG.health.max, hp));
       d.stats.home++;
+      d.stats.from[d.trip.area] = (d.stats.from[d.trip.area] || 0) + 1;
     } else {
       if (s) s.hp = CFG.health.failHp;
       d.stats.fails++;
@@ -274,10 +381,12 @@ var Game = (function () {
   return {
     update: update, collect: collect, upgrade: upgrade, upgradeCost: upgradeCost, canAfford: canAfford,
     facInterval: facInterval, facStore: facStore, lookoutActive: lookoutActive,
+    fixed: fixed, fixedCount: fixedCount, repair: repair, crewMax: crewMax, staminaMax: staminaMax, waiting: waiting, collectAll: collectAll, perHour: perHour, forMeal: forMeal,
     craft: craft, recruit: recruit, turnAway: turnAway,
     bagSlots: bagSlots, canGo: canGo, useBandageOnBoat: useBandageOnBoat, hasMedic: hasMedic,
     nextStaminaIn: nextStaminaIn, areaState: areaState,
     startTrip: startTrip, endTrip: endTrip, recoverTrip: recoverTrip, rollLoot: rollLoot,
+    has: has, keepCount: keepCount, KEEPS: KEEPS, luck: luck, restRate: restRate, goal: goal, claimGoal: claimGoal, hiddenKeep: hiddenKeep,
     survivorInfo: survivorInfo, dailyMeal: dailyMeal, daysBetween: daysBetween
   };
 })();

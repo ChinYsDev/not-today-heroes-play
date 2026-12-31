@@ -14,16 +14,20 @@ var Save = (function () {
       staminaAt: now,
       store: {},
       facilities: {},
+      fixed: {},             // broken areas that have been repaired
       crew: [],
       candidate: null,
       recruited: [],
       areas: {},
       trip: null,
       seenHelp: {},
-      stats: { trips: 0, home: 0, fails: 0 }
+      goal: 0,
+      tut: { base: 0, trip: 0 },
+      settings: { vol: 7, vibrate: true, big: false, lefty: false },
+      stats: { trips: 0, home: 0, fails: 0, from: {} }
     };
     Object.keys(CFG.items).forEach(function (k) { d.store[k] = CFG.start.store[k] || 0; });
-    Object.keys(CFG.facilities).forEach(function (k) { d.facilities[k] = { level: 1, stored: (CFG.start.stored && CFG.start.stored[k]) || 0, progress: 0 }; });
+    Object.keys(CFG.facilities).forEach(function (k) { d.facilities[k] = { level: 1, stored: CFG.start.stored[k] || 0, progress: (CFG.start.nearly[k] || 0) * CFG.facilities[k].minutes * 60000 }; });
     CFG.start.crew.forEach(function (id) { d.crew.push(newSurvivor(id)); });
     return d;
   }
@@ -36,6 +40,12 @@ var Save = (function () {
   // Fills in anything an older save is missing, so old saves always load.
   function upgrade(d, now) {
     var f = fresh(now);
+    // Saves from before areas could be broken: what they already used stays usable. One goal was added near the start of the list.
+    if (!d.fixed || typeof d.fixed !== 'object') {
+      d.fixed = { bench: true, lookout: true };
+      if (d.goal >= 1) d.goal++;
+    }
+    Object.keys(d.fixed).forEach(function (k) { if (!CFG.repairs[k] || !d.fixed[k]) delete d.fixed[k]; });
     Object.keys(f).forEach(function (k) { if (d[k] === undefined || d[k] === null && f[k] !== null) d[k] = f[k]; });
     Object.keys(CFG.items).forEach(function (k) { if (typeof d.store[k] !== 'number' || !isFinite(d.store[k]) || d.store[k] < 0) d.store[k] = 0; });
     Object.keys(CFG.facilities).forEach(function (k) {
@@ -49,13 +59,20 @@ var Save = (function () {
     d.crew = d.crew.filter(function (s) { return s && CFG.survivors[s.id]; });
     if (!d.crew.length) d.crew = f.crew;
     d.crew.forEach(function (s) { s.hp = clampNum(s.hp, 0, CFG.health.max); s.hungry = !!s.hungry; s.thirsty = !!s.thirsty; });
-    d.stamina = clampInt(d.stamina, 0, CFG.stamina.max);
+    d.stamina = clampInt(d.stamina, 0, CFG.stamina.max + (d.fixed.engine ? CFG.areaBonus.engineStamina : 0));
     ['createdAt', 'lastSeen', 'staminaAt'].forEach(function (k) { if (typeof d[k] !== 'number' || !isFinite(d[k])) d[k] = now; });
     if (typeof d.lastDayKey !== 'string') d.lastDayKey = dayKey(now);
     if (typeof d.areas !== 'object' || Array.isArray(d.areas)) d.areas = {};
     if (!Array.isArray(d.recruited)) d.recruited = [];
     if (typeof d.seenHelp !== 'object') d.seenHelp = {};
     if (typeof d.stats !== 'object') d.stats = f.stats;
+    if (!d.stats.from || typeof d.stats.from !== 'object') d.stats.from = {};
+    d.goal = clampInt(d.goal, 0, CFG.goals.length);
+    if (!d.tut || typeof d.tut !== 'object') d.tut = f.tut;
+    d.tut.base = clampInt(d.tut.base, 0, 99); d.tut.trip = clampInt(d.tut.trip, 0, 99);
+    if (!d.settings || typeof d.settings !== 'object') d.settings = f.settings;
+    d.settings.vol = clampInt(d.settings.vol === undefined ? 7 : d.settings.vol, 0, 10);
+    d.settings.vibrate = d.settings.vibrate !== false; d.settings.big = !!d.settings.big; d.settings.lefty = !!d.settings.lefty;
     d.version = CFG.saveVersion;
     return d;
   }
@@ -90,8 +107,10 @@ var Save = (function () {
   }
 
   function erase() {
+    var keep = data && data.settings;
     try { localStorage.removeItem(KEY); } catch (e) {}
     data = fresh(Date.now());
+    if (keep) data.settings = keep;
     write();
     return data;
   }

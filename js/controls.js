@@ -31,7 +31,8 @@ var Controls = (function () {
   function onKeyDown(ev) {
     if (!active()) return;
     var k = ev.key.toLowerCase();
-    if (modalOpen()) { if (k === 'escape' || k === 'b' || k === 'i') UI.closeTripModal(); return; }
+    if (modalOpen()) return;
+    if (k === 'escape' || k === 'p') { UI.pause(); return; }
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ', 'tab'].indexOf(k) >= 0) ev.preventDefault();
     if (ev.repeat) return;
     keys[k] = true;
@@ -48,11 +49,11 @@ var Controls = (function () {
     if (k === ' ' || k === 'f' || k === 'j') Scav.useUp();
   }
 
-  // ---------- Joystick ----------
-  var R = 46;   // how far the knob can move, in pixels
+  // ---------- Joystick: it appears where the thumb lands ----------
+  var center = { x: 0, y: 0 };
   function stickMove(ev) {
-    var pad = $('pad'), r = pad.getBoundingClientRect();
-    var dx = ev.clientX - (r.left + r.width / 2), dy = ev.clientY - (r.top + r.height / 2);
+    var R = $('pad').offsetWidth * 0.38;   // how far the knob can move, in pixels
+    var dx = ev.clientX - center.x, dy = ev.clientY - center.y;
     var len = Math.sqrt(dx * dx + dy * dy);
     if (len > R) { dx = dx / len * R; dy = dy / len * R; }
     $('knob').style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
@@ -61,15 +62,15 @@ var Controls = (function () {
     stick.y = Math.abs(y) < 0.5 ? 0 : y;   // a firm push up or down is needed to climb
   }
   function stickEnd(ev) {
-    if (ev.pointerId !== stick.id) return;
+    if (ev && ev.pointerId !== stick.id) return;
     stick.id = null; stick.x = 0; stick.y = 0;
-    $('knob').style.transform = '';
+    $('knob').style.transform = ''; $('pad').style.cssText = ''; $('pad').classList.remove('held');
   }
 
   function init() {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', function () { keys = {}; runHeld = false; if (Scav.state) Scav.useUp(); });
+    window.addEventListener('blur', function () { keys = {}; runHeld = false; stickEnd(); if (Scav.state) Scav.useUp(); });
 
     var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     setTouch(!!coarse);
@@ -80,16 +81,21 @@ var Controls = (function () {
     }, true);
     window.addEventListener('keydown', function () { if (document.body.classList.contains('touch') && !coarse) setTouch(false); }, true);
 
-    var pad = $('pad');
-    pad.addEventListener('pointerdown', function (ev) {
+    var zone = $('padzone'), pad = $('pad');
+    zone.addEventListener('pointerdown', function (ev) {
+      if (stick.id !== null) return;
       ev.preventDefault();
       stick.id = ev.pointerId;
-      try { pad.setPointerCapture(ev.pointerId); } catch (e) {}
+      try { zone.setPointerCapture(ev.pointerId); } catch (e) {}
+      var r = pad.offsetWidth / 2, W = window.innerWidth, H = window.innerHeight;
+      center.x = Math.max(r + 4, Math.min(W - r - 4, ev.clientX)); center.y = Math.max(r + 4, Math.min(H - r - 4, ev.clientY));
+      pad.style.cssText = 'left:' + (center.x - r) + 'px;top:' + (center.y - r) + 'px;right:auto;bottom:auto';
+      pad.classList.add('held');
       stickMove(ev);
     });
-    pad.addEventListener('pointermove', function (ev) { if (ev.pointerId === stick.id) stickMove(ev); });
-    pad.addEventListener('pointerup', stickEnd);
-    pad.addEventListener('pointercancel', stickEnd);
+    zone.addEventListener('pointermove', function (ev) { if (ev.pointerId === stick.id) stickMove(ev); });
+    zone.addEventListener('pointerup', stickEnd);
+    zone.addEventListener('pointercancel', stickEnd);
 
     var rb = $('brun');
     rb.addEventListener('pointerdown', function (ev) { ev.preventDefault(); runHeld = true; rb.classList.add('on'); });
@@ -127,5 +133,8 @@ var Controls = (function () {
     } catch (e) {}
   }
 
-  return { init: init, axis: axis, run: run, fullscreen: fullscreen };
+  // Forget held keys, for example when a panel opens
+  function release() { keys = {}; runHeld = false; stickEnd(); $('brun').classList.remove('on'); }
+
+  return { init: init, release: release, axis: axis, run: run, fullscreen: fullscreen };
 })();
