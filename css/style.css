@@ -88,22 +88,19 @@ h3 { font-size: 1.12rem; font-weight: 700; line-height: 1.15; }
 .res.plain { background: var(--ink); align-self: flex-start; min-height: 2.2rem; flex-wrap: wrap; max-width: 100%; }
 /* Everything in #spots slides with the boat */
 #spots { position: absolute; inset: 0; z-index: 1; } #boat { touch-action: none; cursor: grab; } #boat:active { cursor: grabbing; }
-.spot, .plate, .tag { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; min-width: 48px; min-height: 46px; touch-action: none; }
-.spot .ring { position: relative; width: max(2.7rem, 42px); height: max(2.7rem, 42px); border-radius: 50%; background: var(--amber); color: #171108; border: 2px solid #fff1d2; display: flex; align-items: center; justify-content: center; font-size: 1.3rem; animation: float 1.8s ease-in-out infinite; }
+/* One round icon on each place on the boat. --p fills the edge */
+.mark { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; min-width: 48px; min-height: 48px; touch-action: none; }
+.mark .ring { position: relative; width: max(2.7rem, 42px); height: max(2.7rem, 42px); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.3rem; }
+.plate .ring, .tag .ring { --c: var(--sea); color: var(--bone); background: radial-gradient(closest-side, #0c1417 calc(100% - 4px), transparent calc(100% - 3px)), conic-gradient(var(--c) var(--p), #3b4a50 0); box-shadow: 0 0 0 2px rgba(7,11,13,.75); }
+.tag .ring { --c: #d6ccb2; color: #c9c0a8; } .tag.can .ring { --c: var(--amber); color: #ffd899; }
+.spot .ring { background: var(--amber); color: #171108; border: 2px solid #fff1d2; animation: float 1.8s ease-in-out infinite; }
 .spot .ring::after { content: ""; position: absolute; left: 50%; bottom: -.5rem; margin-left: -.35rem; border: .35rem solid transparent; border-top-color: #fff1d2; border-bottom: 0; }
 .spot.full .ring { background: var(--rust); color: #fff4e8; border-color: #ffc3a8; } .spot.full .ring::after { border-top-color: #ffc3a8; }
 @keyframes float { 50% { transform: translateY(-.25rem); } }
+.mark u { position: absolute; right: -.5rem; bottom: -.3rem; width: 1.35rem; height: 1.35rem; border-radius: 50%; background: #171108; color: var(--amber); border: 1.5px solid var(--amber); display: flex; align-items: center; justify-content: center; text-decoration: none; font-size: .9rem; }
+.mark.sel .ring { outline: 2px solid var(--amber); outline-offset: 3px; }
 .spot em, .tab em, .edge em { position: absolute; right: -.45rem; top: -.4rem; min-width: 1.35rem; padding: 0 .3rem; background: var(--bone); color: #171108; font-style: normal; font-weight: 700; font-size: max(.95rem, 14px); text-align: center; border-radius: .7rem; line-height: 1.3rem; }
-/* Name plate on the beam under each place: name, level, an arrow when an upgrade can be paid for, and progress */
-.plate .in { display: block; background: rgba(9,14,17,.92); border: 1px solid var(--edge); min-width: 5.4rem; } .plate .t { display: flex; align-items: center; justify-content: center; gap: .35rem; padding: .18rem .45rem; font-weight: 700; font-size: var(--small); line-height: 1.2; white-space: nowrap; } .plate i { font-style: normal; font-weight: 500; color: var(--mute); } .plate .t .ic { color: var(--sea); } .plate u { text-decoration: none; border: 1.5px solid var(--amber); color: var(--amber); line-height: 0; margin: -.1rem -.2rem -.1rem 0; } .plate .t u .ic { color: inherit; width: 1.05em; height: 1.05em; } .plate i.max { color: #b4d596; }
-.plate .pb { display: block; height: .3rem; background: #2a363b; } .plate .pb s { display: block; height: 100%; background: var(--sea); } .plate.full .pb s { background: var(--rust); }
-.plate.sel .in, .tag.sel .in { outline: 2px solid var(--amber); }
-/* Price tag on a broken area, with a bar for how much of the price is on board. An amber edge once there is enough */
-.tag .in { display: flex; flex-direction: column; align-items: center; gap: .12rem; padding: .2rem .6rem .3rem; background: rgba(9,14,17,.9); border: 1.5px dashed rgba(214,204,178,.5); white-space: nowrap; } .tag b { font-size: 1rem; line-height: 1.15; } .tag b .ic { width: 1.1em; height: 1.1em; margin-right: .25rem; vertical-align: -.2em; } .tag .cost { font-size: .98rem; gap: .45rem; }
-.tag .pb { display: block; align-self: stretch; height: .3rem; background: #2a363b; } .tag .pb s { display: block; height: 100%; background: var(--sea); }
-.tag.can .in { background: #2b2418; color: #ffd899; border: 2px solid var(--amber); } .tag.can .pb s { background: var(--amber); }
-.tag.point .in { background: var(--amber); color: #171108; } .tag.point .in .pb s { background: #171108; }
-.tag.point .in, .spot.point .ring { animation: point 1s infinite; }
+.mark.point .ring { animation: point 1s infinite; }
 @keyframes point { 0%, 100% { box-shadow: 0 0 0 3px var(--amber); } 50% { box-shadow: 0 0 0 .8rem rgba(232,169,74,.35); } }
 .edge { position: absolute; top: 62%; z-index: 2; width: 44px; height: max(4.4rem, 60px); margin-top: -2.2rem; display: flex; align-items: center; font-size: 1.3rem; color: var(--bone); } #b-prev { left: var(--l); justify-content: flex-start; background: linear-gradient(90deg, rgba(7,11,13,.95) 45%, rgba(7,11,13,0)); } #b-next { right: var(--r); justify-content: flex-end; background: linear-gradient(270deg, rgba(7,11,13,.95) 45%, rgba(7,11,13,0)); } .edge em { right: .1rem; top: -.65rem; } #b-prev em { right: auto; left: .1rem; }
 /* The bar at the bottom */
@@ -111,7 +108,7 @@ h3 { font-size: 1.12rem; font-weight: 700; line-height: 1.15; }
 .tab { position: relative; width: 4.1rem; min-width: 44px; height: max(3.6rem, 52px); background: rgba(16,25,29,.95); border: 1px solid var(--edge); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem; font-weight: 700; font-size: var(--small); line-height: 1.1; } .tab .ic { font-size: 1.3rem; color: #d3cbb5; } .tab em { right: -.15rem; top: -.45rem; background: var(--amber); z-index: 1; } .tab em.bad { background: var(--rust); color: #fff4e8; }
 .ribbon { flex: 1 1 0; min-width: 0; background: rgba(16,25,29,.95); border: 1px solid var(--edge); padding: .2rem .8rem; display: flex; align-items: center; gap: .55rem; font-size: 1rem; line-height: 1.12; } .ribbon.none { visibility: hidden; } .ribbon b { font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .ribbon .cap { display: block; } .ribbon i, .btn i { font-style: normal; } .ribbon.done { background: var(--amber); color: #171108; } .ribbon.done .cap { color: #5b3a08; }
 .btn.all { min-height: 0; padding: .3rem .8rem; background: #33291a; border-color: var(--amber); color: #ffdda0; font-size: 1rem; white-space: nowrap; }
-.tab:active, .edge:active, .plate:active .in, .tag:active .in { filter: brightness(1.35); }
+.tab:active, .edge:active, .mark:active .ring { filter: brightness(1.35); }
 /* While a side panel is open only the boat shows beside it */
 #boat.aside #b-right, #boat.aside #b-nav, #boat.aside #b-sail, #boat.aside .edge { visibility: hidden; }
 /* The whole boat, small: what works, what is broken, and which part is on the screen */
@@ -202,6 +199,7 @@ body.lefty #padzone { left: auto; right: 0; } body.lefty #pad { left: auto; righ
 #boat.aside ~ #toast { left: 24vw; max-width: 42vw; bottom: calc(1.2rem + var(--b)); }
 /* On a trip messages show at the top, so they never cover the survivor */
 body.ontrip #toast { bottom: auto; top: calc(3.6rem + var(--t)); max-width: 58vw; width: max-content; }
+body.ontrip #coach:not(.hidden):not(.low) ~ #toast { top: calc(8.6rem + var(--t)); }
 #rotate { display: none; position: fixed; inset: 0; background: var(--ink); z-index: 50; align-items: center; justify-content: center; text-align: center; padding: 20px; } #rotate b { font-size: 4rem; color: var(--amber); } #rotate p { margin: 1rem 0 1.4rem; font-size: 1.4rem; }
 @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: .01s !important; animation-iteration-count: 1 !important; } .won { animation: none !important; } }

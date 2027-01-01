@@ -4,7 +4,7 @@
 var Boat = (function () {
   var cv = null, c = null, L = null, mode = 'menu', raf = 0, last = 0, blend = 0;
   var LEN = 204, RH = 17;
-  // Rooms below deck, from left to right, and what stands on deck. Broken ones are listed in CFG.repairs.
+  // Rooms below deck, from left to right, and what stands on deck. Closed ones are listed in CFG.repairs and CFG.finds.
   var ROOMS = { engine: [10, 34], crew: [35, 60], keeps: [61, 86], bench: [87, 111], stores: [112, 136], sick: [137, 161], cabin: [162, 186] };
   var DECK = { net: 14, sail: 37, rain: 62, lookout: 86, hook: 110, garden: 140, loft: 169 };
   var IDS = Object.keys(DECK).concat(Object.keys(ROOMS));
@@ -239,14 +239,22 @@ var Boat = (function () {
       ring(33.200, -6.600, 1.500, 0.35, '#33220f');
     }
     if (seen(-2, 26)) net(d, t, lv('net'));
-    if (seen(50, 74)) {
+    if (seen(50, 74) && !Game.fixed('rain')) {
+      // the sail hangs from one pole, over a barrel on its side
+      g = DECK.rain; line(g - 10, 0, g - 10, -13.500, 0.45, '#2b2119'); line(g + 10, 0, g + 7, -5, 0.45, '#2b2119');
+      poly([[g - 10, -13], [g - 6, -7], [g - 3, -2], [g + 5, 0], [g - 8, 0], [g - 9, -6]], '#5d6156'); rect(g + 1, -3.200, 5, 3.200, '#3a5059', 1); rect(g + 2, -3.200, 0.4, 3.200, '#1b292f'); rect(g + 4.600, -3.200, 0.4, 3.200, '#1b292f');
+    } else if (seen(50, 74)) {
       // rain catcher: a sail that funnels rain into barrels
       var n = 1 + lv('rain'), r = DECK.rain;
       c.fillStyle = '#8c8f7e'; c.beginPath(); c.moveTo(X(r - 10), Y(-13)); c.quadraticCurveTo(X(r), Y(-6), X(r + 10), Y(-13)); c.lineTo(X(r + 10), Y(-12)); c.quadraticCurveTo(X(r), Y(-4.500), X(r - 10), Y(-12)); c.fill();
       line(r - 10, 0, r - 10, -13.500, 0.45, '#2b2119'); line(r + 10, 0, r + 10, -13.500, 0.45, '#2b2119');
       for (i = 0; i < n; i++) { var bx = r - n * 2 + i * 4; rect(bx, -5.200, 3.500, 5.200, '#4f6e78', 1); rect(bx, -4, 3.500, 0.4, '#22333a'); rect(bx, -1.900, 3.500, 0.4, '#22333a'); }
     }
-    if (seen(96, 126)) {
+    if (seen(96, 126) && !Game.fixed('hook')) {
+      // the crane has snapped and lies on deck
+      line(104, 0, 104, -5.500, 1.200, '#4a3420'); poly([[103.400, -5.300], [103.700, -7.200], [104.100, -6], [104.600, -6.900], [104.600, -5.300]], '#4a3420');
+      line(106, -0.8, 121, -3.200, 0.9, '#4a3420'); line(104, -5, 111, -1.500, 0.16, '#6d7678'); ring(118, -0.9, 1, 0.45, '#6d7678');
+    } else if (seen(96, 126)) {
       // salvage hook: a crane that swings over the side
       line(104, 0, 104, -12, 1.200, '#6a4a2a'); line(104, -12, 119, -14, 0.9, '#6a4a2a'); line(104, -4.500, 111, -12.700, 0.5, '#6a4a2a');
       if (lv('hook') > 1) rect(101, -4.500, 5.500, 4.500, '#55666a', 1);
@@ -260,6 +268,12 @@ var Boat = (function () {
   }
   function net(d, t, lv) {
     var U = L.U, i;
+    if (!Game.fixed('net')) {
+      // a broken frame with the net in a heap
+      line(9, 0, 12.500, -7, 0.6, '#2c3a3d'); line(19, 0, 24, -1.200, 0.6, '#2c3a3d');
+      poly([[8, 0], [11, -2.400], [15, -1.600], [19, -2.800], [23, 0]], '#2f453f'); for (i = 0; i < 5; i++) line(9.500 + i * 2.600, -0.2, 12 + i * 2.300, -1.700, 0.14, '#5f7568');
+      return;
+    }
     line(9, 0, 14, -10, 0.6, '#2c3a3d'); line(19, 0, 14, -10, 0.6, '#2c3a3d');
     disc(14, -6, 2.500 + lv * 0.5, '#3d5a52'); c.strokeStyle = '#7e9a86'; c.lineWidth = U * 0.18;
     for (i = 0; i < 7; i++) { var an = i / 7 * Math.PI + t / 9000, r = 2.400 + lv * 0.45; c.beginPath(); c.moveTo(X(14) + Math.cos(an) * U * r, Y(-6) + Math.sin(an) * U * r); c.lineTo(X(14) - Math.cos(an) * U * r, Y(-6) - Math.sin(an) * U * r); c.stroke(); }
@@ -378,7 +392,7 @@ var Boat = (function () {
         beds++; return;
       }
       if (++up > 8) return;
-      if (!w || !ROOMS[w.room] || !Game.fixed(w.room)) { var id = ['crew', 'keeps', 'stores'][i % 3], q = ROOMS[id]; w = walkers[sv.id] = { room: id, x: (q[0] + q[1]) / 2 + i, to: q[0] + 5, wait: 1 + i, walk: 0, face: 1, moving: false, stay: 2 + i }; }
+      if (!w || !ROOMS[w.room] || !Game.fixed(w.room)) { var id = open[i % open.length], q = ROOMS[id]; w = walkers[sv.id] = { room: id, x: (q[0] + q[1]) / 2 + i, to: q[0] + 5, wait: 1 + i, walk: 0, face: 1, moving: false, stay: 2 + i }; }
       var r = ROOMS[w.room];
       w.moving = false;
       if (w.wait > 0) w.wait -= dt;

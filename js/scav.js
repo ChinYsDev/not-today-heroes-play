@@ -6,9 +6,9 @@ var Scav = (function () {
 
   // ---------- Setup ----------
   function start(areaId, crewIndex, equip, callbacks) {
-    var d = Save.data, a = AREAS[areaId], s = d.crew[crewIndex];
+    var d = Save.data, a = Game.place(areaId), s = d.crew[crewIndex];
     var info = CFG.survivors[s.id], spec = CFG.specs[info.spec];
-    var st = Game.areaState(areaId), today = LEVELS.today(areaId, d.lastDayKey, d.stats.from[areaId]);
+    var st = Game.areaState(areaId), today = Game.todayAt(areaId);
     cb = callbacks;
     S = {
       areaId: areaId, a: a, st: st, s: s, info: info, spec: spec,
@@ -74,6 +74,7 @@ var Scav = (function () {
   // ---------- Geometry ----------
   function key(f, r) { return f + ':' + r; }
   function rooms(f) { return S.a.floors[f]; }
+  function wide() { return S.a.wide || 100; }
   function roomAt(f, x) {
     var rs = rooms(f);
     for (var i = 0; i < rs.length; i++) if (x < rs[i][1] || i === rs.length - 1) return i;
@@ -364,14 +365,14 @@ var Scav = (function () {
   function faceToward(clientX) {
     if (!canAct()) return;
     var r = canvas.getBoundingClientRect();
-    var x = (clientX - r.left - layout.ox) / layout.bw * 100;
+    var x = (clientX - r.left - layout.ox) / layout.unit;
     if (Math.abs(x - S.p.x) > 1) S.p.face = x > S.p.x ? 1 : -1;
   }
 
   // Walk sideways, stopped by walls and closed doors.
   function walk(dx) {
     var p = S.p, rs = rooms(p.f), r = roomAt(p.f, p.x), m = 1.5;
-    var nx = Math.max(m, Math.min(100 - m, p.x + dx));
+    var nx = Math.max(m, Math.min(wide() - m, p.x + dx));
     if (dx > 0 && r < rs.length - 1 && nx > rs[r][1] - m) {
       var dr = doorBetween(p.f, r, r + 1);
       if (!dr || !dr.open) nx = Math.min(nx, rs[r][1] - m);
@@ -561,7 +562,7 @@ var Scav = (function () {
       // An animal below or behind a door goes to where you left the room
       return moveToward(e, Math.max(rm[0] + 2, Math.min(rm[1] - 2, x)), speed, dt) ? 'stuck' : '';
     }
-    if (!way.length) return moveToward(e, Math.max(1.5, Math.min(98.5, x)), speed, dt) ? 'there' : '';
+    if (!way.length) return moveToward(e, Math.max(1.5, Math.min(wide() - 1.5, x)), speed, dt) ? 'there' : '';
     var w = way[0];
     if (w.via === 'ladder') {
       if (moveToward(e, w.x, speed, dt)) { e.climb = { from: e.f, to: w.to.f, t: 0 }; e.wind = 0; sfx('ladder', e.f, e.x, 0.8); }
@@ -893,8 +894,8 @@ var Scav = (function () {
     var sky = 50;                                                                   // and for the strip at the top
     // Zoomed in: one floor fills most of the screen height, and the camera follows the survivor.
     var floorH = Math.max(90, Math.min(CFG.scav.maxFloorPx, (r.height - water - sky) * CFG.scav.floorScreenShare));
-    var bw = floorH * CFG.scav.buildingWidthFloors;
-    layout = { w: r.width, h: r.height, dpr: dpr, sideL: sideL, sideR: sideR, sky: sky, bw: bw, floorH: floorH, water: water,
+    var unit = floorH * CFG.scav.buildingWidthFloors / 100, bw = unit * wide();
+    layout = { w: r.width, h: r.height, dpr: dpr, sideL: sideL, sideR: sideR, sky: sky, unit: unit, bw: bw, floorH: floorH, water: water,
       ps: Math.max(0.8, Math.min(4.5, floorH / 105)), ox: 0, gy: r.height - water };
     camera(1);
   }
@@ -904,14 +905,14 @@ var Scav = (function () {
     var pf = p.climb ? p.climb.from + (p.climb.to - p.climb.from) * p.climb.t : p.f;
     var ox, gy;
     if (L.bw + L.sideL + L.sideR <= L.w) ox = L.sideL + (L.w - L.sideL - L.sideR - L.bw) / 2;
-    else ox = Math.max(L.w - L.sideR - L.bw, Math.min(L.sideL, (L.sideL + L.w - L.sideR) / 2 - p.x / 100 * L.bw));
+    else ox = Math.max(L.w - L.sideR - L.bw, Math.min(L.sideL, (L.sideL + L.w - L.sideR) / 2 - p.x * L.unit));
     var low = L.h - L.water, high = n * L.floorH + L.sky + 18;   // ground at the bottom / roof at the top
     if (high <= low) gy = low;
     else gy = Math.max(low, Math.min(high, low + pf * L.floorH));   // the floor the survivor stands on sits just above the item bar
     L.ox += (ox - L.ox) * k;
     L.gy += (gy - L.gy) * k;
   }
-  function X(x) { return layout.ox + x / 100 * layout.bw; }
+  function X(x) { return layout.ox + x * layout.unit; }
   function FY(f) { return layout.gy - f * layout.floorH; }   // floor line (bottom) of floor f
   function slab() { return 5 * layout.ps; }                  // half the thickness of floors and walls
   var FONT = '"Barlow Condensed", "Arial Narrow", system-ui, sans-serif';
@@ -936,7 +937,7 @@ var Scav = (function () {
   function draw(dt) {
     var L = layout, c = ctx, a = S.a, n = a.floors.length, ps = L.ps, now = performance.now();
     camera(Math.min(1, dt * 6));
-    var BL = X(0), BR = X(100), GY = FY(0), top = FY(n), sl = slab(), f;
+    var BL = X(0), BR = X(wide()), GY = FY(0), top = FY(n), sl = slab(), f;
     var vis = visibleRooms();
     c.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
     if (S.shake > 0) {
@@ -961,7 +962,7 @@ var Scav = (function () {
     c.stroke();
 
     // Rooms, furniture and ladders
-    for (f = 0; f < n; f++) a.floors[f].forEach(function (rm, i) { if (S.seen[key(f, i)]) Art.room(c, X(rm[0]), FY(f + 1), X(rm[1]), FY(f), i * 3 + f * 5 + a.name.length, ps); });
+    for (f = 0; f < n; f++) a.floors[f].forEach(function (rm, i) { if (S.seen[key(f, i)]) Art.room(c, X(rm[0]), FY(f + 1), X(rm[1]), FY(f), i * 3 + f * 5 + a.name.length + (a.paint || 0), ps); });
     a.ladders.forEach(function (l) {
       var lx = X(l.x), yb = FY(l.f) - sl, yt = FY(l.f + 1) - sl - 8 * ps, w = 7 * ps;
       c.strokeStyle = '#8f7350'; c.lineWidth = 2.4 * ps; c.beginPath();
@@ -999,7 +1000,7 @@ var Scav = (function () {
     c.fillRect(BL - sl * 2, top - sl, sl * 2, GY - top + sl); c.fillRect(BR, top - sl, sl * 2, GY - top + sl);
     Art.roof(c, a.roof, BL, BR, top, ps, now);
     c.fillStyle = '#070b0d';
-    for (var jj = 0; jj < 24; jj++) {   // broken plaster hanging under the floors
+    for (var jj = 0; jj < 24 * wide() / 100; jj++) {   // broken plaster hanging under the floors
       var jx = BL + ((jj * 61) % 97) / 100 * L.bw, jy = FY(1 + jj % n) + sl - 1, jl = (8 + jj * 7 % 16) * ps;
       c.beginPath(); c.moveTo(jx, jy); c.lineTo(jx + jl, jy); c.lineTo(jx + jl * 0.4, jy + (2 + jj % 4) * ps); c.fill();
     }
@@ -1133,7 +1134,7 @@ var Scav = (function () {
     S.rings = S.rings.filter(function (g) {
       g.t += 0.016;
       c.lineWidth = 1.5; c.strokeStyle = 'rgba(232,169,74,' + Math.max(0, 0.6 - g.t * (g.small ? 1.2 : 0.6)).toFixed(2) + ')';
-      c.beginPath(); c.arc(X(g.x), FY(g.f) - (g.small ? slab() : layout.floorH * 0.35), g.small ? 6 + g.t * 2 * CFG.scav.runNoiseRange / 100 * layout.bw : 10 + g.t * 90 * g.level, g.small ? Math.PI : 0, Math.PI * 2); c.stroke();
+      c.beginPath(); c.arc(X(g.x), FY(g.f) - (g.small ? slab() : layout.floorH * 0.35), g.small ? 6 + g.t * 2 * CFG.scav.runNoiseRange * layout.unit : 10 + g.t * 90 * g.level, g.small ? Math.PI : 0, Math.PI * 2); c.stroke();
       return g.t < (g.small ? 0.5 : 1);
     });
     // What the survivor can use right now: a lit marker with its name

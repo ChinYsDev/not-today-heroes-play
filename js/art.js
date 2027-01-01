@@ -65,7 +65,7 @@ var Art = (function () {
   };
   // How tall each drawing is, so labels can sit above it
   var TALL = { crate: 24, drawers: 30, desk: 22, fridge: 40, shelf: 42, toolbox: 13, chest: 18, bin: 24, cabinet: 22, safe: 22, locker: 42, bag: 11 };
-  function look(def) { return LOOK[def.id] || (String(def.id).indexOf('body') === 0 ? 'bag' : 'crate'); }
+  function look(def) { return def.draw || LOOK[def.id] || (String(def.id).indexOf('body') === 0 ? 'bag' : 'crate'); }
   function height(def, s) { return def.type === 'hide' ? 46 * s : TALL[look(def)] * s; }
   function furniture(c, def, x, y, s, open) {
     var k = look(def), h = TALL[k] * s, L = '#211912', wood = '#7b5c3b', dark = '#4f3a25', metal = '#6c757a', i;

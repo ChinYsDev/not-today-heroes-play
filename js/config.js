@@ -1,15 +1,15 @@
 /* Every number in the game lives here: prices, timings, stats and loot.
    Change numbers in this file to balance the game. No game logic belongs here. */
 var CFG = {
-  saveVersion: 1,
+  saveVersion: 2,
   title: 'Last Harbour',
 
   // ---- Start of a new game ----
   start: {
     store: { water: 3, food: 3, wood: 0, scrap: 2, cloth: 0, parts: 0, lockpick: 1, knife: 1, bandage: 1 },
     crew: ['mara', 'tomas', 'ivy'],
-    stored: { rain: 1, net: 1, hook: 2 },  // already waiting in the machines, so the first tap gives something
-    nearly: { rain: 0.75, hook: 0.85, net: 0.75 }   // how far along the next ones are, so the hook brings something during the first visit
+    stored: { rain: 1, net: 1, hook: 2 },  // waiting in a machine the moment it is repaired, so the first tap gives something
+    nearly: { rain: 0.75, hook: 0.85, net: 0.75 }   // how far along the next one is at that moment
   },
 
   // ---- Time rules ----
@@ -58,13 +58,21 @@ var CFG = {
 
   // ---- Broken areas of the boat. The player chooses which to repair, in any order. Cheapest first ----
   repairs: {
+    rain:    { name: 'Rain Catcher', cost: { wood: 2, cloth: 1 },            text: 'Collects drinking water while you are away.' },
+    net:     { name: 'Fishing Net',  cost: { wood: 1, cloth: 2 },            text: 'Catches food while you are away.' },
+    hook:    { name: 'Salvage Hook', cost: { wood: 3, scrap: 2 },            text: 'Pulls in wood, scrap and cloth while you are away.' },
     bench:   { name: 'Workshop',     cost: { wood: 2, scrap: 2 },            text: 'A workbench to turn materials into lockpicks, bandages and weapons.' },
     lookout: { name: 'Lookout',      cost: { wood: 3, cloth: 2 },            text: 'Finds survivors who want to come aboard, and helps the Salvage Hook find wreckage.' },
     garden:  { name: 'Planter Beds', cost: { wood: 5, water: 6 },            text: 'Grows food while you are away.' },
     sick:    { name: 'Sickbay',      cost: { cloth: 8, water: 4 },           text: 'Everyone heals 3 more health an hour.' },
     loft:    { name: 'Sail Loft',    cost: { wood: 4, scrap: 8 },            text: 'Makes cloth while you are away.' },
-    cabin:   { name: 'Spare Cabin',  cost: { wood: 18, cloth: 18, food: 16 }, text: 'Beds for 2 more survivors.' },
+    cabin:   { name: 'Spare Cabin',  cost: { wood: 16, cloth: 16, food: 14 }, text: 'Beds for 2 more survivors.' },
     engine:  { name: 'Engine Room',  cost: { scrap: 22, parts: 10 },           text: 'Every machine works 10% faster, and you can hold 2 more stamina.' }
+  },
+  // Rooms that open by exploring, without a price. need works like the goals below
+  finds: {
+    stores:  { name: 'Stores',    need: 'home',  n: 1, how: 'Bring loot home from the town to open it.',      text: 'Everything you bring home is kept here.' },
+    keeps:   { name: 'Keepsakes', need: 'keeps', n: 1, how: 'Find a keepsake in the town to open it.', text: 'Each keepsake on this shelf helps the whole crew.' }
   },
   // lookoutSpeed and lookoutStore: help for the Salvage Hook, for each Lookout level. engineSpeed: for every machine
   areaBonus: { sickHeal: 3, cabinBeds: 2, engineStamina: 2, engineSpeed: 0.10, lookoutSpeed: 0.05, lookoutStore: 1 },
@@ -114,7 +122,7 @@ var CFG = {
     { text: 'Get home safely from the Warehouse', need: 'from:warehouse', n: 1, give: { ammo: 6 } },
     { text: 'Collect 4 different keepsakes', need: 'keeps', n: 4, give: { axe: 1 } },
     { text: 'Collect all 8 keepsakes', need: 'keeps', n: 8, give: { parts: 5, cloth: 5 } },
-    { text: 'Repair every part of the boat', need: 'fixed', n: 7, give: { ammo: 10, bandage: 5 } },
+    { text: 'Repair every part of the boat', need: 'fixed', n: 10, give: { ammo: 10, bandage: 5 } },
     // Only ever add goals at the end: saves remember their place in this list by number
     { text: 'Get home safely from the Night Ferry', need: 'from:ferry', n: 1, give: { lockpick: 3 } },
     { text: 'Get home safely from the Lighthouse', need: 'from:lighthouse', n: 1, give: { bandage: 3 } },
@@ -167,7 +175,7 @@ var CFG = {
   scav: {
     walkSpeed: 16,           // building units per second (the building is 100 units wide)
     climbSeconds: 1.1,
-    bagSlots: 6,             // plus 1 per strength point above 1, plus the Brawler bonus
+    bagSlots: 5,             // plus 1 per strength point above 1, plus the Brawler bonus
     toolSlots: 2,
     warnSeconds: 30,
     detectBase: 1.3,         // seconds an enemy needs to notice you, at stealth 1
@@ -196,10 +204,10 @@ var CFG = {
       3: { name: 'Heavy lock',  pickSeconds: 4.5, breakChance: 0.45, prySeconds: 3 }
     },
     // Weight: what a survivor can carry before slowing down
-    carryKg: 8,              // plus carryPerStrength for each strength point
+    carryKg: 6,              // plus carryPerStrength for each strength point
     carryPerStrength: 2,
-    slowFrom: 0.6,           // no slowdown until this share of the limit
-    slowestSpeed: 0.55,      // speed at the limit
+    slowFrom: 0.75,           // no slowdown until this share of the limit
+    slowestSpeed: 0.7,      // speed at the limit
     overloadSpeed: 0.4,      // speed above the limit (and no running)
     // Running: faster, but tiring and loud
     runSpeed: 1.75,          // times walking speed
@@ -217,7 +225,7 @@ var CFG = {
     // Camera zoom
     floorScreenShare: 0.62,  // one floor is this share of the screen height
     maxFloorPx: 460,         // but never taller than this many pixels
-    buildingWidthFloors: 5.2 // the building is this many floor-heights wide
+    buildingWidthFloors: 5.2 // 100 units of a building are this many floor-heights wide
   },
 
   // speed: walking about uses part of it. chase: speed when after you (you walk at 16 and run at 28)
@@ -241,7 +249,11 @@ var CFG = {
     bedAfter: 8,             // someone who was woken walks about for this long after a search, then goes back to sleep
     alarmRings: 4, alarmEvery: 3.5,
     alarmRivalSeconds: 14,   // another scavenger arrives this long after the alarm
-    packChance: 0.4         // chance each day of a dropped pack
+    packChance: 0.4,        // chance each day of a dropped pack
+    // Buildings that are different every day (shuffle.js)
+    hideSeconds: 4.6,       // from anywhere inside, a hiding place is at most this many seconds of walking away
+    worthFrom: 0.92, worthTo: 1.12,   // everything inside is worth this much of the drawn building
+    worth: { parts: 3, lockpick: 2, bandage: 2, ammo: 0.5, knife: 2, crowbar: 4, axe: 8, pistol: 10 }   // points, 1 for anything else
   },
 
   // ---- Loot tables: [item, weight, min, max] ----
@@ -252,6 +264,15 @@ var CFG = {
     beachTools:   [['scrap', 5, 1, 2], ['wood', 3, 1, 2], ['lockpick', 1, 1, 1]],
     beachCloth:   [['cloth', 6, 1, 2], ['bandage', 1, 1, 1]],
     beachChest:   [['cloth', 3, 1, 2], ['water', 3, 1, 1], ['bandage', 2, 1, 1], ['scrap', 2, 1, 1]],
+    beachLocker:  [['parts', 3, 1, 2], ['bandage', 3, 1, 2]],
+    shopBins:     [['scrap', 4, 1, 2], ['cloth', 3, 1, 1], ['food', 2, 1, 1]],
+    shopGarage:   [['scrap', 4, 1, 3], ['wood', 4, 1, 2], ['parts', 2, 1, 1]],
+    shopSafe:     [['parts', 5, 1, 2], ['bandage', 3, 1, 2], ['ammo', 1, 1, 2]],
+    whCrane:      [['parts', 5, 1, 2], ['ammo', 2, 1, 2], ['crowbar', 1, 1, 1]],
+    fyChart:      [['cloth', 3, 1, 2], ['lockpick', 3, 1, 1], ['parts', 2, 1, 1]],
+    lhLogs:       [['cloth', 4, 1, 1], ['lockpick', 2, 1, 1], ['scrap', 3, 1, 2]],
+    lhTop:        [['parts', 6, 2, 3], ['bandage', 3, 2, 2], ['axe', 0.5, 1, 1]],
+    chGovernor:   [['parts', 6, 3, 4], ['bandage', 3, 2, 3], ['pistol', 0.5, 1, 1]],
     shopShelf:    [['food', 6, 1, 3], ['water', 3, 1, 2]],
     shopCounter:  [['lockpick', 3, 1, 1], ['scrap', 4, 1, 2], ['cloth', 2, 1, 1]],
     shopStore:    [['food', 5, 2, 3], ['water', 5, 2, 3]],

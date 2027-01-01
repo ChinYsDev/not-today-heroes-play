@@ -1,7 +1,9 @@
 /* Saving and loading. The whole save is one JSON object with a version number.
    All other files read and change the save only through Save.data. */
 var Save = (function () {
-  var KEY = 'saltrust.save';
+  // With ?try in the address the game keeps a separate save, for trying out the daily buildings (Game.tryNext)
+  var trying = typeof location !== 'undefined' && /[?&]try\b/.test(location.search || '');
+  var KEY = trying ? 'saltrust.try' : 'saltrust.save';
   var data = null;
 
   function fresh(now) {
@@ -15,6 +17,7 @@ var Save = (function () {
       store: {},
       facilities: {},
       fixed: {},             // broken areas that have been repaired
+      opened: {},            // rooms opened by exploring that the player has been told about
       crew: [],
       candidate: null,
       recruited: [],
@@ -27,7 +30,7 @@ var Save = (function () {
       stats: { trips: 0, home: 0, fails: 0, from: {} }
     };
     Object.keys(CFG.items).forEach(function (k) { d.store[k] = CFG.start.store[k] || 0; });
-    Object.keys(CFG.facilities).forEach(function (k) { d.facilities[k] = { level: 1, stored: CFG.start.stored[k] || 0, progress: (CFG.start.nearly[k] || 0) * CFG.facilities[k].minutes * 60000 }; });
+    Object.keys(CFG.facilities).forEach(function (k) { d.facilities[k] = { level: 1, stored: 0, progress: 0 }; });
     CFG.start.crew.forEach(function (id) { d.crew.push(newSurvivor(id)); });
     return d;
   }
@@ -45,6 +48,14 @@ var Save = (function () {
       d.fixed = { bench: true, lookout: true };
       if (d.goal >= 1) d.goal++;
     }
+    // Before version 2 the three first machines always worked, and there was no hint left to give about collecting
+    if (!(d.version >= 2)) {
+      d.fixed.rain = d.fixed.net = d.fixed.hook = true;
+      d.opened = { stores: true, keeps: true };
+      if (!d.seenHelp || typeof d.seenHelp !== 'object') d.seenHelp = {};
+      d.seenHelp.collect = true;
+    }
+    if (!d.opened || typeof d.opened !== 'object') d.opened = {};
     Object.keys(d.fixed).forEach(function (k) { if (!CFG.repairs[k] || !d.fixed[k]) delete d.fixed[k]; });
     Object.keys(f).forEach(function (k) { if (d[k] === undefined || d[k] === null && f[k] !== null) d[k] = f[k]; });
     Object.keys(CFG.items).forEach(function (k) { if (typeof d.store[k] !== 'number' || !isFinite(d.store[k]) || d.store[k] < 0) d.store[k] = 0; });
@@ -116,7 +127,7 @@ var Save = (function () {
   }
 
   return {
-    load: load, write: write, erase: erase, dayKey: dayKey, newSurvivor: newSurvivor,
+    trying: trying, load: load, write: write, erase: erase, dayKey: dayKey, newSurvivor: newSurvivor,
     get data() { return data; }, set data(v) { data = v; }
   };
 })();

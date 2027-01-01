@@ -73,7 +73,7 @@ var UI = (function () {
     panel = null;
     $('modal').className = 'hidden'; $('modal').innerHTML = '';
     Boat.letGo(); $('boat').classList.remove('aside');
-    if (!Scav.state) { render(); coach(); }
+    if (!Scav.state) { render(); coach(); if (screen === 'boat') opened(); }
   }
   function refresh() { if (panel) { if (pressed) late = true; else paint(true); } render(); }
   function lifted() { pressed = false; if (late) { late = false; refresh(); } }
@@ -96,7 +96,7 @@ var UI = (function () {
       '<div class="mlist">' + btn('enter', ic('play') + (played ? 'Continue<small>Day ' + day() + ', ' + d.crew.length + ' crew</small>' : 'Start'), 'amber') +
       (played ? btn('newgame', ic('plus') + 'New game', 'line') : '') +
       '<div class="mrow">' + btn('howto', ic('help') + 'How to play', 'line') + btn('settings', ic('gear') + 'Settings', 'line') + '</div></div>' +
-      '<div class="ver">Test version. ' + '<button data-act="credits" style="text-decoration:underline;min-width:48px;min-height:44px">Credits</button></div>');
+      '<div class="ver">' + (Save.trying ? 'Trying out daily shops: a new one after every trip. Your real boat is not touched. ' : 'Test version. ') + '<button data-act="credits" style="text-decoration:underline;min-width:48px;min-height:44px">Credits</button></div>');
   }
 
   // ---------- The boat ----------
@@ -104,7 +104,7 @@ var UI = (function () {
   function placeName(id) { return CFG.facilities[id] ? CFG.facilities[id].name : PLACE[id]; }
   // An hourly amount, shown for a whole day
   function rate(n) { n *= 24; return n >= 2 ? Math.round(n) : Math.round(n * 10) / 10; }
-  function canRepair(id) { return !Game.fixed(id) && Game.canAfford(CFG.repairs[id].cost); }
+  function canRepair(id) { return !!CFG.repairs[id] && !Game.fixed(id) && Game.canAfford(CFG.repairs[id].cost); }
   function canUpgrade(id) { var c = Game.fixed(id) && Game.upgradeCost(id); return !!c && Game.canAfford(c); }
   // How many repairs and upgrades the player could pay for now
   function affordable() { return Object.keys(CFG.repairs).filter(canRepair).length + Object.keys(CFG.facilities).filter(canUpgrade).length; }
@@ -132,12 +132,12 @@ var UI = (function () {
     Object.keys(CFG.facilities).forEach(function (id) { var f = CFG.facilities[id]; if (id !== 'lookout' && Game.fixed(id) && d.facilities[id].stored >= Game.facStore(id, d.facilities[id].level)) { if (f.makes === 'salvage') CFG.salvage.forEach(function (e) { stopped[e[0]] = true; }); else stopped[f.makes] = true; } });
     set('b-right', '<button class="res" data-act="spot" data-id="stores" aria-label="Stores">' + RES.map(function (k, i) {
       var r = hour[k] || 0, up = d.store[k] > shown[k]; shown[k] = d.store[k];
-      return '<span title="' + I[k].name + '" class="' + (i < 2 && Game.forMeal(k) < n ? 'low' : '') + (i > 3 ? ' opt' : '') + (up ? ' up' : '') + '">' + ic(k) + '<b>' + d.store[k] + (!r && stopped[k] ? '<small class="fulls">full</small>' : '<small class="' + (r ? '' : 'off') + '">+' + rate(r) + '/day</small>') + '</b></span>';
+      return '<span title="' + I[k].name + '" class="' + (i < 2 && Game.forMeal(k) < n ? 'low' : '') + (i > 3 ? ' opt' : '') + (up ? ' up' : '') + '">' + ic(k) + '<b>' + d.store[k] + (!r && stopped[k] ? '<small class="fulls">full</small>' : r ? '<small>+' + rate(r) + '/day</small>' : '') + '</b></span>';
     }).join('') + '</button><button class="rbtn" data-act="settings" aria-label="Settings">' + ic('gear') + '</button>');
     // The bar at the bottom. The first hints take its place, so a new player has one thing to look at.
     var care = d.crew.filter(needsCare).length, up = affordable(), wait = Game.waiting();
     function tab(act, id, icon, name, badge, bad) { return '<button class="tab" data-act="' + act + '"' + (id ? ' data-id="' + id + '"' : '') + '>' + ic(icon) + '<span>' + name + '</span>' + (badge ? '<em class="' + (bad ? 'bad' : '') + '">' + badge + '</em>' : '') + '</button>'; }
-    set('b-nav', tab('works', '', 'upgrade', 'Improve', up) + tab('crew', '', 'crew', 'Crew', care, true) + tab('spot', 'bench', Game.fixed('bench') ? 'hammer' : 'lock', 'Craft') + tab('spot', 'stores', 'box', 'Stores') +
+    set('b-nav', tab('works', '', 'upgrade', 'Improve', up) + tab('crew', '', 'crew', 'Crew', care, true) + tab('spot', 'bench', Game.fixed('bench') ? 'hammer' : 'lock', 'Craft') + tab('spot', 'stores', Game.fixed('stores') ? 'box' : 'lock', 'Stores') +
       (g ? '<button class="ribbon' + (g.done ? ' done' : '') + '" data-act="goals">' + ic(g.done ? 'check' : 'star') + '<span><span class="cap">' + (g.done ? '<i>Goal done. </i>Claim' : '<i>Goal </i>' + g.have + '/' + g.n) + '</span><b>' + g.text + '</b></span></button>' : '<span class="ribbon none"></span>') +
       (wait ? '<button class="btn all" data-act="collectall">' + ic('hand') + '<span>Collect<i> all</i> ' + wait + '</span></button>' : ''));
     $('b-nav').classList.toggle('hidden', !!hint);
@@ -168,44 +168,30 @@ var UI = (function () {
     var v = $('mapv'), s = Boat.view(), a = Math.max(1, s[0]), b = Math.min(203, s[1]);
     if (v) { v.setAttribute('x', a.toFixed(1)); v.setAttribute('width', Math.max(4, b - a).toFixed(1)); }
   }
-  // Labels at the very edge of the screen lean inwards, so the side arrows do not cover their text
-  function lean() {
-    var W = Boat.width, all = Array.prototype.slice.call($('spots').children);
-    if (all[0] && !all[0]._half) {
-      all.forEach(function (e) { e._half = e.firstChild.offsetWidth / 2; e._high = e.firstChild.offsetHeight / 2; e._x = parseFloat(e.style.left); e._y = parseFloat(e.style.top); });
-      // how far each one can move before it touches the next label or bubble
-      all.forEach(function (e) { e._gap = [99, 99]; all.forEach(function (o) { if (o === e || Math.abs(o._y - e._y) > o._high + e._high) return; var g = Math.max(0, Math.abs(o._x - e._x) - o._half - e._half - 4), k = o._x < e._x ? 0 : 1; e._gap[k] = Math.min(e._gap[k], g); }); });
-    }
-    all.forEach(function (e) {
-      if (e.classList.contains('spot')) return;   // bubbles stay on their machine
-      var x = e._x + Boat.cam, lo = 30 + e._half, by = x < lo ? Math.min(e._gap[1], lo - x) : x > W - lo ? -Math.min(e._gap[0], x - W + lo) : 0;
-      if (by !== (e._by || 0)) { e._by = by; e.style.transform = 'translate(calc(-50% + ' + by.toFixed(1) + 'px), -50%)'; }
-    });
-  }
-  // Labels on the boat. A name plate under each place, a bubble when there is something to collect, a price tag on anything broken.
+  // One round icon on each place, without words. A hammer: broken. The machine itself: working. Amber with a number: ready to collect.
+  // The edge fills up, with the price of a repair or with the next item. A small arrow: an upgrade can be paid for. Names and prices are in the panel.
   function spots() {
     if (screen !== 'boat') return;
-    var d = Save.data, h = '', hint = coachBase(), low = $('b-right').offsetTop + $('b-right').offsetHeight + parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.9 + 22;   // bubbles stay under the top bar
+    var d = Save.data, h = '', hint = coachBase(), low = $('b-right').offsetTop + $('b-right').offsetHeight + parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.9 + 22;   // icons stay under the top bar
+    function mark(id, cls, act, y, icon, label, fill, extra) {
+      h += '<button class="mark ' + cls + (panel && panel.id === 'st-' + id ? ' sel' : '') + '" data-act="' + act + '" data-id="' + id + '" style="left:' + Boat.spot(id).x.toFixed(1) + 'px;top:' + y.toFixed(1) + 'px" title="' + label + '" aria-label="' + label + '"><span class="ring" style="--p:' + Math.round(fill) + '%">' + ic(icon) + (extra || '') + '</span></button>';
+    }
     Boat.IDS.forEach(function (id) {
-      var p = Boat.spot(id), f = CFG.facilities[id], nm = placeName(id), sel = panel && panel.id === 'st-' + id ? ' sel' : '', left = 'left:' + p.x.toFixed(1) + 'px;top:';
-      function at(y) { return ' style="' + left + y.toFixed(1) + 'px"'; }
+      var p = Boat.spot(id), f = CFG.facilities[id], nm = placeName(id);
       if (!Game.fixed(id)) {
-        h += '<button class="tag' + (canRepair(id) ? ' can' : '') + sel + (hint === 'repair' && id === 'bench' ? ' point' : '') + '" data-act="spot" data-id="' + id + '"' + at(p.tag) + '><span class="in"><b>' + ic('hammer') + nm + '</b>' + costHtml(CFG.repairs[id].cost, true) + '<span class="pb"><s style="width:' + gathered(CFG.repairs[id].cost) + '%"></s></span></span></button>';
+        if (CFG.finds[id]) { mark(id, 'tag', 'spot', p.tag, 'lock', nm + ', locked', 0); return; }
+        var can = canRepair(id);
+        mark(id, 'tag' + (can ? ' can' : '') + (hint === 'repair' && id === fixFirst() ? ' point' : ''), 'spot', p.tag, 'hammer', nm + ', broken' + (can ? '. Can be repaired' : ''), gathered(CFG.repairs[id].cost));
         return;
       }
-      if (!f) {
-        var info = id === 'crew' ? d.crew.length + '/' + Game.crewMax() : id === 'keeps' ? Game.keepCount() + '/' + Game.KEEPS.length : '';
-        h += '<button class="plate' + sel + '" data-act="' + (id === 'sail' ? 'chart' : 'spot') + '" data-id="' + id + '"' + at(p.plate) + '><span class="in"><span class="t">' + ic({ sail: 'map', keeps: 'sparkle' }[id] || id) + nm + (info ? '<i>' + info + '</i>' : '') + '</span></span></button>';
-        return;
-      }
-      var fa = d.facilities[id], cap = Game.facStore(id, fa.level), full = fa.stored >= cap, look = id === 'lookout', idle = look && !Game.lookoutActive();
-      var pr = full ? 100 : idle ? 0 : Math.min(100, fa.progress / Game.facInterval(id, fa.level) * 100);
-      h += '<button class="plate' + sel + (full && !look ? ' full' : '') + '" data-act="spot" data-id="' + id + '"' + at(p.plate) + '><span class="in"><span class="t">' + nm + (fa.level < CFG.facilityLevels.max ? '<i>Lv ' + fa.level + '</i>' : '<i class="max">Max</i>') + (canUpgrade(id) ? '<u title="You can upgrade this">' + ic('upgrade') + '</u>' : '') + '</span><span class="pb"><s style="width:' + Math.round(pr) + '%"></s></span></span></button>';
-      if (look ? d.candidate : fa.stored) h += '<button class="spot ' + (full && !look ? 'full' : 'ready') + (hint === 'collect' ? ' point' : '') + '" data-act="' + (look ? 'spot' : 'collect') + '" data-id="' + id + '"' + at(Math.max(low, p.bubble)) + ' aria-label="' + (look ? 'Someone wants to come aboard' : 'Collect from ' + nm) + '"><span class="ring">' + ic(look ? 'crew' : f.makes === 'salvage' ? 'hook' : f.makes) + '<em>' + (look ? '!' : fa.stored) + '</em></span></button>';
+      if (!f) { mark(id, 'plate', id === 'sail' ? 'chart' : 'spot', p.plate, id === 'sail' ? 'map' : id, nm, 0); return; }
+      var fa = d.facilities[id], full = fa.stored >= Game.facStore(id, fa.level), look = id === 'lookout', y = Math.max(low, p.bubble);
+      var up = canUpgrade(id) ? '<u>' + ic('upgrade') + '</u>' : '', more = up ? '. Can be upgraded' : '';
+      if (look ? d.candidate : fa.stored) mark(id, 'spot ' + (full && !look ? 'full' : 'ready') + (hint === 'collect' ? ' point' : ''), look ? 'spot' : 'collect', y, look ? 'crew' : f.makes === 'salvage' ? 'hook' : f.makes, (look ? 'Someone wants to come aboard' : 'Collect from ' + nm) + more, 0, '<em>' + (look ? '!' : fa.stored) + '</em>' + up);
+      else mark(id, 'plate', 'spot', y, id, nm + more, look && !Game.lookoutActive() ? 0 : Math.min(100, fa.progress / Game.facInterval(id, fa.level) * 100), up);
     });
     if (pressed) { late = true; return; }
     set('spots', h);
-    lean();
   }
   // Arrows at the sides while there is more boat to see, with a count of what is waiting there
   function edges() {
@@ -232,9 +218,17 @@ var UI = (function () {
     document.querySelectorAll('.won').forEach(function (o) { o.remove(); });
     var e = document.createElement('div');
     e.className = 'won ' + (Boat.isRoom(id) ? 'top' : 'low'); e.setAttribute('role', 'status');
-    e.innerHTML = ic(id) + '<div><h2>' + placeName(id) + ' repaired</h2><p>' + CFG.repairs[id].text + ' <b>' + Game.fixedCount() + ' of ' + Object.keys(CFG.repairs).length + ' areas done.</b></p></div>';
+    var f = CFG.finds[id];
+    e.innerHTML = ic(id) + '<div><h2>' + placeName(id) + (f ? ' opened' : ' repaired') + '</h2><p>' + (f ? f.text : CFG.repairs[id].text + ' <b>' + Game.fixedCount() + ' of ' + Object.keys(CFG.repairs).length + ' areas done.</b>') + '</p></div>';
     $('fx').appendChild(e);
     setTimeout(function () { e.remove(); }, 5000);
+  }
+  // A room that has just been opened by exploring lights up once the player is back on the boat
+  function opened() {
+    var d = Save.data, id = Object.keys(CFG.finds).filter(function (k) { return !d.opened[k] && Game.fixed(k); })[0];
+    if (!id || panel || document.querySelector('.won')) return;
+    d.opened[id] = true; Save.write();
+    Sound.play('keep'); Boat.cheer(id, true); Boat.lookAt(id); won(id);
   }
   // Every repair and upgrade in one list, so nobody has to search the boat for what to do next. What can be paid for comes first
   function works() {
@@ -258,6 +252,8 @@ var UI = (function () {
   function short(ms) { return ms < 60000 ? fmtTime(ms) : fmtTime(Math.round(ms / 60000) * 60000).replace(/ 0[ms]$/, ''); }
   // A room with a lasting effect, or anything still broken
   function areaPanel(id) {
+    var find = CFG.finds[id];
+    if (find) { open('sheet', function () { return head('lock', find.name, 'Locked') + '<div class="bd"><p class="note big2">' + find.how + '</p><p class="note">' + find.text + '</p></div>'; }, { id: 'st-' + id }); return; }
     open('sheet', function () {
       var ok = Game.fixed(id), r = CFG.repairs[id], can = canRepair(id), miss = {};
       Object.keys(r.cost).forEach(function (k) { miss[k] = r.cost[k] - Save.data.store[k]; });
@@ -270,7 +266,7 @@ var UI = (function () {
   function station(id) {
     if (id === 'sail') return chart();
     if (id === 'crew') return crewPanel(0);
-    if (CFG.repairs[id] && !(Game.fixed(id) && (CFG.facilities[id] || id === 'bench'))) return areaPanel(id);
+    if (CFG.finds[id] ? !Game.fixed(id) : CFG.repairs[id] && !(Game.fixed(id) && (CFG.facilities[id] || id === 'bench'))) return areaPanel(id);
     if (id === 'keeps') return keepsPanel();
     if (id === 'bench') return bench();
     if (id === 'stores') return stores();
@@ -365,7 +361,7 @@ var UI = (function () {
     var d = Save.data, first = -1;
     if (!prep || !d.crew[prep.crew]) {
       d.crew.forEach(function (s, i) { if (first < 0 && Game.canGo(s)) first = i; });
-      prep = { area: 'beach', crew: Math.max(0, first), weapon: null, tools: [null, null], slot: -1 };
+      prep = { area: Save.trying ? 'shop' : 'beach', crew: Math.max(0, first), weapon: null, tools: [null, null], slot: -1 };
       prep.weapon = ['axe', 'crowbar', 'knife', 'pistol'].filter(function (w) { return d.store[w] > 0 && (w !== 'pistol' || d.store.ammo > 0); })[0] || null;
       ['lockpick', 'bandage'].forEach(function (t, i) { if (d.store[t] > 0) prep.tools[i] = { id: t, n: Math.min(d.store[t], I[t].stack) }; });
     }
@@ -376,11 +372,11 @@ var UI = (function () {
     open('full', drawChart, { id: 'chart' });
   }
   function drawChart() {
-    var d = Save.data, a = AREAS[prep.area], st = Game.areaState(prep.area), keep = Game.hiddenKeep(prep.area), s = d.crew[prep.crew];
+    var d = Save.data, a = Game.place(prep.area), st = Game.areaState(prep.area), keep = Game.hiddenKeep(prep.area), s = d.crew[prep.crew];
     var boxes = a.objects.filter(function (o) { return o.type === 'container' || o.type === 'lockbox'; });
     var left = boxes.filter(function (o) { var m = st.objs[o.id]; return !m || !m.searched || (m.items && Object.keys(m.items).length); }).length;
     var fit = Game.canGo(s), can = fit && d.stamina >= a.stamina;
-    var news = LEVELS.today(prep.area, d.lastDayKey, d.stats.from[prep.area]).text;
+    var news = Game.todayAt(prep.area).text;
     var pins = AREAS.oldHarbour.areas.map(function (id) {
       return '<button class="pin' + (id === prep.area ? ' on' : '') + '" data-act="area" data-id="' + id + '" style="left:' + PINS[id][0] + '%;top:' + PINS[id][1] + '%"><span class="p">' + ic(AICON[id]) + '</span><b>' + AREAS[id].name + '</b>' + (Game.hiddenKeep(id) ? '<span class="kp">' + ic('sparkle') + '</span>' : '') + '</button>';
     }).join('');
@@ -437,6 +433,7 @@ var UI = (function () {
     tipsShown = 0; tip = null; coach();
   }
   function tripEnded(sum) {
+    if (Save.trying) Game.tryNext();
     hush(); go('boat');
     var ok = sum.result === 'home', found = {}, gear = {};
     Object.keys(ok ? sum.carried : sum.lost).forEach(function (k) {
@@ -560,7 +557,7 @@ var UI = (function () {
     }, { esc: back(), id: 'settings' });
   }
   function howto() {
-    var t = document.body.classList.contains('touch'), boat = ['boat', 'The boat', 'Drag the boat sideways to see all of it. Machines work while you are away and stop when full. Tap a sign with a hammer to repair that part.'];
+    var t = document.body.classList.contains('touch'), boat = ['boat', 'The boat', 'Drag the boat sideways to see all of it. Most of it is broken: explore the town to find what repairs it. Machines work while you are away and stop when full. Tap a hammer to repair that part. A small arrow means you can upgrade. Tap a machine to see more.'];
     var list = [
       ['hand', 'Moving', t ? 'Put your ' + (Save.data.settings.lefty ? 'right' : 'left') + ' thumb down and drag. Push up or down at a ladder to climb. Hold Run to run.' : 'WASD or arrow keys. W and S climb ladders. Hold Shift to run.'],
       ['search', 'Interacting', (t ? 'The amber button' : 'E or right-click') + ' searches, opens doors, hides and leaves. It always shows what it will do.'],
@@ -602,24 +599,24 @@ var UI = (function () {
 
   // ---------- Tutorial: one short hint at a time, finished by doing it ----------
   var tip = null, tipsShown = 0;
+  function fixFirst() { return Object.keys(CFG.repairs).filter(canRepair)[0]; }   // the repair the hint points at
   function coachBase() {
     var d = Save.data;
     if (!d || screen !== 'boat') return '';
-    if (d.tut.base === 0 && !['rain', 'net', 'hook'].some(function (k) { return d.facilities[k].stored; })) d.tut.base = 1;
-    if (d.tut.base === 1 && d.stats.trips > 0) d.tut.base = 2;
+    if (d.tut.base < 2 && d.stats.trips > 0) d.tut.base = 2;
     if (d.tut.base === 2 && Game.fixedCount()) d.tut.base = 3;
-    return d.tut.base === 0 ? 'collect' : d.tut.base === 1 ? 'sail' : d.tut.base === 2 && canRepair('bench') ? 'repair' : d.tut.base === 3 && !d.seenHelp.look && Game.fixedCount() < Object.keys(CFG.repairs).length ? 'look' : '';
+    return d.tut.base < 2 ? 'sail' : d.tut.base === 2 && fixFirst() ? 'repair' : d.tut.base === 3 && !d.seenHelp.collect && Game.waiting() ? 'collect' : d.tut.base === 3 && !d.seenHelp.look && Game.fixedCount() < Object.keys(CFG.repairs).length ? 'look' : '';
   }
   // The player has moved the boat, so nobody needs to tell them how
   function looked() { var h = Save.data.seenHelp; if (screen === 'boat' && !h.look) { h.look = true; Save.write(); coach(); render(); } }
   function say(icon, html, skip) { set('coach', ic(icon) + '<span>' + html + '</span>' + (skip ? '<button data-act="skiptut">Skip</button>' : '')); $('coach').classList.remove('hidden'); }
-  var HINT = { collect: ['hand', 'The machines work while you are away. <b>Tap a lit bubble</b> to collect.'], sail: ['boat', 'They cannot make everything. <b>Set sail</b> to search the town.'], repair: ['hammer', 'Broken parts of the boat can be mended. <b>Tap the Workshop</b> to repair it.'], look: ['flip', 'There is more boat to mend. <b>Drag it sideways</b> to look around.'] };
+  var HINT = { collect: ['hand', 'The machines work while you are away. <b>Tap a lit bubble</b> to collect.'], sail: ['boat', 'Only the bunks are fit to use. <b>Set sail</b> and search the town for what you need.'], repair: ['hammer', 'You found enough to repair something. <b>Tap the lit hammer.</b>'], look: ['flip', 'There is more boat to mend. <b>Drag it sideways</b> to look around.'] };
   var hinted = '';
   function coach() {
     var b = coachBase(), c = $('coach'), on = screen === 'boat';
     if (on && b && !panel) say(HINT[b][0], HINT[b][1], true);
     else if (screen !== 'trip') c.classList.add('hidden');
-    if (on && !panel && b !== hinted) { hinted = b; if (b === 'repair') Boat.lookAt('bench'); render(); }
+    if (on && !panel && b !== hinted) { hinted = b; if (b === 'repair') Boat.lookAt(fixFirst()); render(); }
     // On the boat the hint takes the place of the bottom bar, beside Set sail
     c.classList.toggle('low', on);
     c.style.right = on ? window.innerWidth - $('b-sail').offsetLeft + 10 + 'px' : '';
@@ -683,10 +680,10 @@ var UI = (function () {
       case 'toggle': d.settings[id] = !d.settings[id]; applySettings(); Save.write(); refresh(); break;
       case 'close': close(); break;
       case 'spot': station(id); break;
-      case 'collect': got = Game.collect(id); if (got) { Sound.play('loot'); if (!fly(id, got)) toast('Collected ' + words(got)); if (d.tut.base === 0) d.tut.base = 1; } refresh(); break;
+      case 'collect': got = Game.collect(id); if (got) { Sound.play('loot'); if (!fly(id, got)) toast('Collected ' + words(got)); d.seenHelp.collect = true; } refresh(); break;
       case 'collectall': case 'collectaway':
         got = Game.collectAll(); if (act === 'collectaway') close();
-        if (words(got)) { Sound.play('loot'); toast('Collected ' + words(got)); if (d.tut.base === 0) d.tut.base = 1; } refresh(); break;
+        if (words(got)) { Sound.play('loot'); toast('Collected ' + words(got)); d.seenHelp.collect = true; } refresh(); break;
       case 'upgrade': if (Game.upgrade(id)) { Sound.play('unlock'); Boat.cheer(id); if (panel && panel.id === 'works') Boat.lookAt(id, window.innerWidth - $('modal').firstChild.offsetWidth); toast(CFG.facilities[id].name + ' is now level ' + d.facilities[id].level); } refresh(); break;
       case 'repair':
         if (Game.repair(id)) { Sound.play('crack', 0.4); Sound.play('keep'); Boat.cheer(id, true); close(); Boat.lookAt(id); won(id); }
@@ -775,6 +772,7 @@ var UI = (function () {
     var before = {}, stamBefore = Save.data.stamina, gone = now - Save.data.lastSeen;
     Object.keys(CFG.facilities).forEach(function (k) { before[k] = Save.data.facilities[k].stored; });
     pending = Game.update(now).slice();
+    if (Save.trying) Game.tryNext();
     Save.write();
     if (!loaded.isNew && gone > 60000) {
       // One tile for each machine that made something, and which of them ran out of room
@@ -804,7 +802,7 @@ var UI = (function () {
     Controls.init();
     Sound.init();
     Boat.onLayout = spots;
-    Boat.onPan = function (x) { $('spots').style.transform = 'translateX(' + x.toFixed(1) + 'px)'; edges(); lean(); mapView(); };
+    Boat.onPan = function (x) { $('spots').style.transform = 'translateX(' + x.toFixed(1) + 'px)'; edges(); mapView(); };
     dragging();
     Boat.init($('back'));
     applySettings();

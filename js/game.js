@@ -20,8 +20,12 @@ var Game = (function () {
   function hasMedic() { return D().crew.some(function (s) { return survivorInfo(s).spec === 'medic'; }); }
 
   // ---------- Areas of the boat ----------
-  // Anything not in the repairs list has always worked
-  function fixed(id) { return !CFG.repairs[id] || !!D().fixed[id]; }
+  // Repaired with materials, or opened by exploring. Anything in neither list works from the start
+  function fixed(id) {
+    var f = CFG.finds[id], d = D();
+    if (f) return !!d.opened[id] || (f.need === 'keeps' ? keepCount() : d.stats[f.need]) >= f.n;
+    return !CFG.repairs[id] || !!d.fixed[id];
+  }
   function fixedCount() { return Object.keys(CFG.repairs).filter(fixed).length; }
   function crewMax() { return CFG.crewMax + (fixed('cabin') ? CFG.areaBonus.cabinBeds : 0); }
   function staminaMax() { return CFG.stamina.max + (fixed('engine') ? CFG.areaBonus.engineStamina : 0); }
@@ -30,6 +34,7 @@ var Game = (function () {
     if (!r || d.fixed[id] || !canAfford(r.cost)) return false;
     pay(r.cost);
     d.fixed[id] = true;
+    if (CFG.start.stored[id]) { d.facilities[id].stored = CFG.start.stored[id]; d.facilities[id].progress = CFG.start.nearly[id] * facInterval(id, 1); }
     if (id === 'engine') d.stamina += CFG.areaBonus.engineStamina;
     settle();
     Save.write();
@@ -65,7 +70,7 @@ var Game = (function () {
   }
   // The keepsake hidden in a building today: { obj, id }, or null. Chosen once a day.
   function hiddenKeep(areaId) {
-    var d = D(), st = areaState(areaId), a = AREAS[areaId];
+    var d = D(), st = areaState(areaId), a = place(areaId);
     if (st.keep === undefined) {
       var taken = Object.keys(d.areas).map(function (k) { var o = d.areas[k]; return o.day === st.day && o.keep ? o.keep.id : null; });
       var left = KEEPS.filter(function (k) { return !has(k) && taken.indexOf(k) < 0; });
@@ -306,8 +311,28 @@ var Game = (function () {
   // ---------- Areas ----------
   function areaState(id) {
     var d = D(), today = d.lastDayKey, st = d.areas[id];
-    if (!st || st.day !== today) st = d.areas[id] = { day: today, objs: {}, dead: [], open: [] };
+    // n: safe trips home from here before today. It decides what the building is like, and must not change during the day.
+    if (!st || st.day !== today) st = d.areas[id] = { day: today, objs: {}, dead: [], open: [], n: d.stats.from[id] || 0 };
     return st;
+  }
+  // The building as it is today: drawn by hand, or put together from rooms once the player knows it
+  function place(id) {
+    var st = areaState(id);
+    return st.n > 0 && Shuffle.has(id) ? Shuffle.build(id, st.day + (D().tryNo ? ' ' + D().tryNo : '')) : AREAS[id];
+  }
+  // Only with ?try in the address: everyone is fit, there is some gear, and the daily buildings are new ones at once
+  function tryNext() {
+    var d = D();
+    d.tryNo = (d.tryNo || 0) + 1; d.areas = {}; d.stamina = staminaMax(); d.tut = { base: 99, trip: 99 };
+    Object.keys(SHUFFLE).forEach(function (id) { d.stats.from[id] = Math.max(1, d.stats.from[id] || 0); });
+    d.crew.forEach(function (s) { s.hp = CFG.health.max; });
+    ['knife', 'crowbar', 'lockpick', 'bandage'].forEach(function (k) { d.store[k] = Math.max(d.store[k], k === 'lockpick' ? 3 : k === 'bandage' ? 2 : 1); });
+    Save.write();
+  }
+  // What is different there today. See LEVELS.today
+  function todayAt(id) {
+    var st = areaState(id), a = place(id);
+    return a.today || LEVELS.today(id, st.day, Shuffle.has(id) ? 0 : st.n === undefined ? D().stats.from[id] : st.n);
   }
 
   // ---------- Trips ----------
@@ -384,7 +409,7 @@ var Game = (function () {
     fixed: fixed, fixedCount: fixedCount, repair: repair, crewMax: crewMax, staminaMax: staminaMax, waiting: waiting, collectAll: collectAll, perHour: perHour, forMeal: forMeal,
     craft: craft, recruit: recruit, turnAway: turnAway,
     bagSlots: bagSlots, canGo: canGo, useBandageOnBoat: useBandageOnBoat, hasMedic: hasMedic,
-    nextStaminaIn: nextStaminaIn, areaState: areaState,
+    nextStaminaIn: nextStaminaIn, areaState: areaState, place: place, todayAt: todayAt, tryNext: tryNext,
     startTrip: startTrip, endTrip: endTrip, recoverTrip: recoverTrip, rollLoot: rollLoot,
     has: has, keepCount: keepCount, KEEPS: KEEPS, luck: luck, restRate: restRate, goal: goal, claimGoal: claimGoal, hiddenKeep: hiddenKeep,
     survivorInfo: survivorInfo, dailyMeal: dailyMeal, daysBetween: daysBetween
